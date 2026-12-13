@@ -210,7 +210,7 @@ export class VehicleSystem {
     }
     // véhicule devant (ou joueur)
     let leader = Infinity;
-    if (a.ghost <= 0) {
+    if (a.ghost <= 0 && remain > 5) {   // dans les 5 derniers mètres on se gare quoi qu'il arrive (évite l'interblocage à l'arrivée)
       for (const b of drivers) {
         if (b === a) continue;
         const rx = b.x - a.x, rz = b.z - a.z; const ahead = rx * fx + rz * fz;
@@ -227,13 +227,13 @@ export class VehicleSystem {
         const rx = pl.x - a.x, rz = pl.z - a.z, ahead = rx * fx + rz * fz;
         if (ahead > 0 && ahead < 16 && Math.abs(rx * fz - rz * fx) < 1.8) leader = Math.min(leader, ahead - a.len / 2 - 0.8);
       }
-    } else a.ghost -= dt;
+    } else if (a.ghost > 0) a.ghost -= dt;
     if (leader < Infinity) stopDist = Math.min(stopDist, leader - 2.5);
     const vStop = stopDist <= 0 ? 0 : Math.sqrt(2 * 3.8 * stopDist);
     target = Math.min(target, vStop);
     if (target > a.speed) a.speed = Math.min(target, a.speed + 2.4 * dt);
     else a.speed = Math.max(target, a.speed - 7 * dt);
-    if (a.speed < 0.05) a.speed = 0;
+    if (a.speed < 0.05 && target < 0.05) a.speed = 0;
     // anti-blocage (sauf au feu rouge)
     if (a.speed < 0.2 && leader < 6 && remain > 2) { a.stuck += dt; if (a.stuck > 9) { a.ghost = 3.5; a.stuck = 0; } } else a.stuck = Math.max(0, a.stuck - dt);
     a.d += a.speed * dt;
@@ -243,7 +243,7 @@ export class VehicleSystem {
     a.h += dh * Math.min(1, dt * 8);
     a.steer = clamp(dh * 2, -0.5, 0.5);
     a.v.km += a.speed * dt / 1000;
-    if (a.d >= path.len - 0.05) this.arrive(a);
+    if (a.d >= path.len - 0.3 || (remain < 1.5 && a.speed === 0 && stopDist === remain)) this.arrive(a);
   }
 
   arrive(a) {
@@ -261,7 +261,8 @@ export class VehicleSystem {
   pose(a) { a.mesh.position.set(a.x, a.onCurb ? 0.15 : 0, a.z); a.mesh.rotation.y = a.h; }
 
   // rendu : position, roues, tambours, engins
-  render(dt, camPos, t) {
+  render(dt, camPos, t, adt = dt) {
+    const now = t / 4;   // minutes de jeu
     for (const a of this.agents.values()) {
       if (a.mode === 'away') continue;
       if (a.mode !== 'player') {
@@ -275,12 +276,50 @@ export class VehicleSystem {
       const spin = a.speed * dt / 0.4;
       for (const w of ud.wheels) w.rotation.x += spin;
       for (const w of ud.steer) w.rotation.y = (a.steer || 0);
-      if (ud.drum) ud.drum.rotation.z += dt * (a.unloading ? 4 : 1.2);
+      // début / fin de déchargement
+      if (a.unloading && !a.unStart) a.unStart = now; if (!a.unloading) a.unStart = 0;
+      const unP = a.unStart ? Math.min(1, (now - a.unStart) / 12) : 0;
+      if (ud.drum) ud.drum.rotation.z += adt * (a.unloading ? 5 : 1.2);
+      // toupie : la goulotte pivote et le béton coule
+      if (ud.chute) {
+        const pouring = a.unloading && a.v.type === 'mixer';
+        const cy = a.chuteYaw ?? 0.9;
+        ud.chute.rotation.y += ((pouring ? cy : 0) - ud.chute.rotation.y) * Math.min(1, adt * 2);
+        ud.chute.rotation.x += ((pouring ? -0.35 : -0.15) - ud.chute.rotation.x) * Math.min(1, adt * 2);
+        ud.pour.visible = pouring && Math.abs(ud.chute.rotation.x + 0.35) < 0.05;
+        if (ud.pour.visible) { const w = 1 + Math.sin(performance.now() / 90) * 0.08; ud.pour.children[1].scale.set(w, 1, w); ud.splash.scale.set(0.6 + unP * 0.8, 1, 0.6 + unP * 0.8); }
+      }
+      // plateau : les palettes quittent le camion une à une (grue de déchargement)
+      if (ud.cargo && ud.cargo.children.length) {
+        const n = ud.cargo.children.length;
+        ud.cargo.children.forEach((p, k) => {
+          if (!p.userData.home) p.userData.home = p.position.clone();
+          const h = p.userData.home; const start = k / n, end = (k + 1) / n;
+          if (!a.unloading || unP < start) { p.position.copy(h); p.visible = true; }
+          else if (unP >= end) p.visible = false;
+          else { const q = (unP - start) / (end - start); p.visible = true; p.position.set(h.x + Math.sin(q * Math.PI / 2) * 3.2 * (k % 2 ? 1 : -1), h.y + Math.sin(q * Math.PI) * 2.2, h.z); }
+        });
+      }
       if (ud.upper) {
-        if (a.digging) { const k = t * 0.9 + a.v.id; ud.upper.rotation.y = Math.sin(k * 0.5) * 1.2; ud.boom.rotation.x = -0.45 + Math.sin(k) * 0.3; ud.stick.rotation.x = 1.2 + Math.cos(k) * 0.4; ud.bucket.rotation.x = 0.4 + Math.sin(k * 1.3) * 0.6; }
-        else { ud.upper.rotation.y *= 0.95; ud.boom.rotation.x = -0.6; ud.stick.rotation.x = 1.6; }
+        if (a.digging) this.excavate(a, ud, adt);
+        else { ud.upper.rotation.y *= 0.95; ud.boom.rotation.x += (-0.6 - ud.boom.rotation.x) * 0.1; ud.stick.rotation.x += (1.6 - ud.stick.rotation.x) * 0.1; ud.bucket.rotation.x = 0.4; ud.load.visible = false; ud.fall.visible = false; }
       }
     }
+  }
+  // pelleteuse : creuser, lever, pivoter, vider, revenir
+  excavate(a, ud, adt) {
+    a.digT = (a.digT || Math.random() * 9) + adt;
+    const f = (a.digT % 9) / 9;
+    const L = (x, y, t) => x + (y - x) * (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
+    let rot = 0, boom, stick, bucket, load = false, fall = false;
+    if (f < 0.28) { const t = f / 0.28; boom = L(-0.15, 0.18, t); stick = L(1.0, 1.75, t); bucket = L(-0.2, 1.4, t); load = t > 0.7; }
+    else if (f < 0.42) { const t = (f - 0.28) / 0.14; boom = L(0.18, -0.75, t); stick = L(1.75, 1.25, t); bucket = 1.4; load = true; }
+    else if (f < 0.58) { const t = (f - 0.42) / 0.16; rot = L(0, 1.75, t); boom = -0.75; stick = 1.25; bucket = 1.4; load = true; }
+    else if (f < 0.7) { const t = (f - 0.58) / 0.12; rot = 1.75; boom = -0.75; stick = L(1.25, 0.9, t); bucket = L(1.4, -0.7, t); load = t < 0.4; fall = t > 0.25; }
+    else { const t = (f - 0.7) / 0.3; rot = L(1.75, 0, t); boom = L(-0.75, -0.15, t); stick = L(0.9, 1.0, t); bucket = L(-0.7, -0.2, t); fall = t < 0.15; }
+    ud.upper.rotation.y = rot; ud.boom.rotation.x = boom; ud.stick.rotation.x = stick; ud.bucket.rotation.x = bucket;
+    ud.load.visible = load; ud.fall.visible = fall;
+    if (fall) ud.fall.children.forEach((c, k) => { c.position.y = -0.4 - (((a.digT * 3 + k * 0.4) % 2.2)); });
   }
   setCargo(a, mat, q) { a.cargo = mat; setCargo(a.mesh, mat, q); }
   agentNear(x, z, r, filter) {

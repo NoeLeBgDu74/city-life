@@ -204,7 +204,7 @@ export class City {
       co.cash -= fixed;
       if (co.cash < 0) co.debtDays++; else co.debtDays = 0;
       if (co.debtDays === 5) this.log(`${co.name} est en difficulté financière (${Math.round(co.cash)} €).`, 'warn');
-      if (co.debtDays > 12 && co.type !== 'townhall') this.closeCompany(co);
+      if (co.debtDays > 12 && co.type !== 'townhall' && !(co.type === 'yard' && this.companiesOf('yard').length <= 1)) this.closeCompany(co);   // le seul négoce de la ville ne ferme jamais
     }
     // marché de l'emploi
     for (const c of s.citizens) if (c.adult && !c.job && !c.retired) c.unemployedDays++;

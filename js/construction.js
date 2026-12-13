@@ -63,8 +63,8 @@ export class Construction {
         const flat = mine.filter(a => a.v.type === 'flatbed').length, mix = mine.filter(a => a.v.type === 'mixer').length;
         const waiting = this.orders.filter(o => !o.taken);
         const wb = waiting.filter(o => o.mat === 'beton').length, wo = waiting.length - wb;
-        if (wo > flat && flat < 14 && yard.cash > 20000) { this.city.addVehicle('flatbed', yard.id, yard.lot, 0x2a5a9a); yard.cash -= 65000; this.city.log(`${yard.name} achète un camion plateau supplémentaire (${flat + 1} camions).`); }
-        if (wb > mix && mix < 6 && yard.cash > 20000) { this.city.addVehicle('mixer', yard.id, yard.lot, 0xe0e3e6); yard.cash -= 90000; this.city.log(`${yard.name} achète une nouvelle toupie béton.`); }
+        if (wo > flat && flat < 14 && yard.cash > 95000) { this.city.addVehicle('flatbed', yard.id, yard.lot, 0x2a5a9a); yard.cash -= 65000; this.city.log(`${yard.name} achète un camion plateau supplémentaire (${flat + 1} camions).`); }
+        if (wb > mix && mix < 6 && yard.cash > 120000) { this.city.addVehicle('mixer', yard.id, yard.lot, 0xe0e3e6); yard.cash -= 90000; this.city.log(`${yard.name} achète une nouvelle toupie béton.`); }
       }
     }
   }
@@ -104,7 +104,9 @@ export class Construction {
     const pl = this.place(site); if (!pl) return;
     ag.v.busy = true; site.excavatorComing = ag.v.id;
     const target = site.kind === 'building' ? { lot: site.lot } : { front: pl.front, pose: pl.center };
-    const ok = this.veh.drive(ag.v.id, target, { workPos: site.kind === 'building' ? [2, -1] : null, onArrive: (a) => { site.excavatorOn = true; a.digging = true; a.keepPose = false; this.city.log(`La pelleteuse est arrivée sur le chantier et commence le terrassement.`, 'site'); } });
+    const ok = this.veh.drive(ag.v.id, target, { workPos: site.kind === 'building' ? [2, -1] : null, onArrive: (a) => {
+      site.excavatorOn = true; a.digging = true; a.keepPose = false;
+      if (site.kind === 'building') { const w = this.veh.lotToWorld(site.lot, -1.5, 8.2); a.x = w.x; a.z = w.z; a.h = w.r + Math.PI; } this.city.log(`La pelleteuse est arrivée sur le chantier et commence le terrassement.`, 'site'); } });
     if (!ok) { ag.v.busy = false; site.excavatorComing = null; }
   }
   releaseExcavator(site) {
@@ -140,6 +142,11 @@ export class Construction {
       const target = site.kind === 'building' ? { lot: site.lot } : { front: pl.front, pose: pl.pose };
       const ok = this.veh.drive(ag.v.id, target, { onArrive: (a) => {
         a.unloading = true;
+        if (site.kind === 'building') {   // aire de livraison : cul du camion vers la fosse
+          const mix = a.v.type === 'mixer';
+          const w = this.veh.lotToWorld(site.lot, mix ? 5.5 : -5, mix ? 10.5 : 9.5);
+          a.x = w.x; a.z = w.z; a.h = w.r; a.chuteYaw = 0;
+        }
         this.sched.after(12, () => {
           a.unloading = false; this.veh.setCargo(a, null);
           this.receive(site, ord.mat, ord.pre, yard);

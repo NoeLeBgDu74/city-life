@@ -120,7 +120,7 @@ export function makeBuilding(type, seed, name = '') {
 
   // --- terrassement
   const pit = new THREE.Mesh(new THREE.BoxGeometry(W + 2, 0.2, D + 2), SHARED.dirt); pit.position.set(0, 0.1, z0); parts.pit.add(pit);
-  const mound = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.4, 9), SHARED.dirt); mound.position.set(W / 2 + 1.5, 1.2, z0 + D / 2 + 3); mound.userData.keep = true; mound.castShadow = true; parts.pit.add(mound);
+  const mound = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.4, 9), SHARED.dirt); mound.position.set(Math.min(W / 2 + 2.5, 8.5), 1.2, Math.max(z0 - D / 2 - 2.5, -8.5));   // au fond du terrain, loin de l'aire de livraison mound.userData.keep = true; mound.castShadow = true; parts.pit.add(mound);
   parts.mound = mound;
   // --- fondations
   box(parts.slab, W + 0.6, 0.45, D + 0.6, SHARED.concrete, 0, 0.22, z0);
@@ -374,6 +374,16 @@ export function makeVehicle(type, color = randomCarColor()) {
       const dm = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.15, 4.4, 14), M(0xd9dde0, { r: 0.4, m: 0.3 })); dm.rotation.x = Math.PI / 2 - 0.15; drum.add(dm);
       for (let k = 0; k < 4; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 4.2), M(0xe86a17)); st.position.set(Math.cos(k * 1.57) * 1.0, Math.sin(k * 1.57) * 1.0, 0); st.rotation.x = -0.15; drum.add(st); }
       ud.drum = drum;
+      const chute = new THREE.Group(); chute.position.set(0, 1.6, -3.9); body.add(chute);
+      const ch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 2.4), M(0x8a9096, { m: 0.7, r: 0.4 })); ch.position.z = -1.2; chute.add(ch);
+      for (const s of [1, -1]) { const w = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 2.4), M(0x8a9096, { m: 0.7 })); w.position.set(s * 0.22, 0.08, -1.2); chute.add(w); }
+      chute.rotation.x = -0.15;
+      const pourMat = new THREE.MeshStandardMaterial({ color: 0x5f5d58, roughness: 0.2, metalness: 0.15 });   // béton frais, humide et sombre
+      const pour = new THREE.Group(); pour.visible = false; chute.add(pour);
+      const flow = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 2.3), pourMat); flow.position.set(0, 0.08, -1.2); pour.add(flow);
+      const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.6, 8), pourMat); stream.position.set(0, -0.7, -2.45); pour.add(stream);
+      const splash = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 1.1, 0.25, 12), pourMat); splash.position.set(0, -1.45, -2.6); pour.add(splash);
+      Object.assign(ud, { chute, pour, splash });
     } else if (type === 'box') {
       box(body, 2.5, 2.7, 5.8, M(0xf4f4f2, { r: 0.6 }), 0, 2.4, -1.3);
       const logo = box(body, 0.02, 1.2, 3.6, M(0xffffff, { map: textTexture('TRANSPORTS RÉGIONAUX', { bg: '#b03a2e', fg: '#fff' }) }), 1.27, 2.6, -1.3); logo.userData.keep = true;
@@ -399,12 +409,32 @@ export function makeVehicle(type, color = randomCarColor()) {
     box(stick, 0.3, 0.35, 2.4, SHARED.yellow, 0, 0, 1.2); stick.rotation.x = 1.4;
     const bucket = new THREE.Group(); bucket.position.set(0, 0, 2.4); stick.add(bucket);
     box(bucket, 0.9, 0.6, 0.6, M(0x444444, { m: 0.6 }), 0, -0.1, 0.25); bucket.rotation.x = 0.4;
-    Object.assign(ud, { upper: up, boom, stick, bucket });
+    for (let k = -1; k <= 1; k++) box(bucket, 0.08, 0.08, 0.25, M(0x333333, { m: 0.7 }), k * 0.3, -0.42, 0.55);   // dents
+    const load = new THREE.Mesh(new THREE.SphereGeometry(0.42, 7, 5), SHARED.dirt); load.scale.set(1, 0.6, 0.8); load.position.set(0, 0.15, 0.25); load.visible = false; bucket.add(load);
+    // terre qui tombe quand le godet se vide
+    const fall = new THREE.Group(); fall.visible = false; bucket.add(fall);
+    for (let k = 0; k < 6; k++) { const c = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16 + Math.random() * 0.1), SHARED.dirt); c.position.set((Math.random() - 0.5) * 0.6, -0.4 - k * 0.35, 0.3); fall.add(c); }
+    Object.assign(ud, { upper: up, boom, stick, bucket, load, fall });
   }
   if (['car', 'taxi', 'police', 'van', 'bus', 'box', 'garbage'].includes(type)) mergeGroup(body);   // carrosserie fusionnée : moins d'appels de rendu
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
   g.userData = ud;
   return g;
+}
+
+// piles de matériaux livrés sur un chantier (palettes, bois, acier, tas de béton frais)
+export function makePiles(stock) {
+  const g = new THREE.Group(); let i = 0;
+  const look = { briques: M(0xa4513a, { map: TEX.brick, r: 0.9 }), bois: SHARED.plank, tuiles: M(0xffffff, { map: TEX.tiles }), finitions: M(0xd9d4c8), acier: M(0x7d8790, { m: 0.8, r: 0.4 }), grave: M(0xffffff, { map: TEX.gravel }), enrobe: M(0x2b2b2b) };
+  for (const m in stock) for (let q = 0; q < Math.min(4, stock[m]); q++) {
+    if (m === 'beton') continue;
+    const x = -9 + (i % 2) * 1.3, z = 1.2 + Math.floor(i / 2) * 1.4; i++;
+    if (m === 'grave' || m === 'enrobe') { const c = new THREE.Mesh(new THREE.ConeGeometry(1.2, 0.9, 8), look[m]); c.position.set(x, 0.45, z); g.add(c); continue; }
+    box(g, 1.0, 0.12, 1.1, SHARED.plank, x, 0.06, z);
+    if (m === 'acier') { for (let r = 0; r < 4; r++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 5), look.acier); b.rotation.x = Math.PI / 2; b.position.set(x - 0.3 + r * 0.2, 0.2, z); g.add(b); } }
+    else box(g, 0.95, m === 'bois' ? 0.5 : 0.8, 1.05, look[m] || SHARED.plank, x, m === 'bois' ? 0.37 : 0.52, z);
+  }
+  mergeGroup(g); return g;
 }
 
 // cargaison visible sur un plateau
@@ -450,13 +480,49 @@ export function makeHuman(look, scale = 1) {
   const handM = new THREE.SphereGeometry(0.06, 6, 5);
   for (const a of [armL, armR]) { const h = new THREE.Mesh(handM, skin); h.position.y = -0.66; a.add(h); }
   const legL = limb(hips, -0.11, 0, 0.7, 0.085, pants, shoes), legR = limb(hips, 0.11, 0, 0.7, 0.085, pants, shoes);
+  let tool = null, carry = null;
+  if (look.vest) {
+    tool = new THREE.Group(); tool.position.set(0, -0.66, 0.02); armR.add(tool); tool.visible = false;
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.95, 5), SHARED.plank); handle.rotation.x = Math.PI / 2; handle.position.z = 0.3; tool.add(handle);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.03, 0.26), M(0x555a60, { m: 0.8, r: 0.4 })); head.position.set(0, -0.02, 0.85); tool.add(head);
+    tool.userData.head = head;
+    carry = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.25, 0.35), SHARED.plank); carry.position.set(0, 0.35, 0.36); torso.add(carry); carry.visible = false;
+  }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   g.scale.setScalar(scale);
-  g.userData = { hips, torso, head, armL, armR, legL, legR, phase: Math.random() * 6 };
+  g.userData = { hips, torso, head, armL, armR, legL, legR, tool, carry, phase: Math.random() * 6 };
   return g;
 }
 export function animateHuman(h, speed, dt, mode = 'walk') {
   const u = h.userData;
+  if (u.tool) u.tool.visible = mode === 'dig' || mode === 'work' || mode === 'hammer';
+  if (u.carry) u.carry.visible = mode === 'carry';
+  if (mode === 'dig') {   // pelleter : se pencher, planter la pelle, rejeter la terre
+    u.phase += dt * 3.2; const k = Math.sin(u.phase);
+    u.hips.position.y = 0.88; u.torso.rotation.x = 0.55 + k * 0.25;
+    u.armR.rotation.x = -0.9 + k * 0.7; u.armL.rotation.x = -1.0 + k * 0.6; u.armL.rotation.z = 0.3;
+    u.legL.rotation.x = -0.35; u.legR.rotation.x = 0.25;
+    if (u.tool) { u.tool.rotation.x = 0.9; u.tool.userData.head.scale.set(1, 1, 1); }
+    return;
+  }
+  if (mode === 'hammer') {   // marteau : coups secs
+    u.phase += dt * 9; const k = Math.max(0, Math.sin(u.phase));
+    u.hips.position.y = 0.95; u.torso.rotation.x = 0.15; u.armR.rotation.x = -2.3 + k * 1.4; u.armL.rotation.x = -0.9; u.legL.rotation.x = u.legR.rotation.x = 0;
+    if (u.tool) { u.tool.rotation.x = 0.2; u.tool.userData.head.scale.set(0.5, 3, 0.5); }
+    return;
+  }
+  if (mode === 'paint') {   // rouleau en hauteur
+    u.phase += dt * 3; const k = Math.sin(u.phase);
+    u.hips.position.y = 0.95; u.torso.rotation.x = -0.05; u.armR.rotation.x = -2.6 + k * 0.45; u.armL.rotation.x = -2.4 + k * 0.4; u.legL.rotation.x = u.legR.rotation.x = 0;
+    return;
+  }
+  if (mode === 'carry') {   // marche en portant une charge
+    u.phase += dt * 4.2; const a = 0.55;
+    u.legL.rotation.x = Math.sin(u.phase) * a; u.legR.rotation.x = -Math.sin(u.phase) * a;
+    u.armL.rotation.x = u.armR.rotation.x = -1.1; u.armL.rotation.z = 0; u.torso.rotation.x = -0.05; u.hips.position.y = 0.95 + Math.abs(Math.cos(u.phase)) * 0.03;
+    return;
+  }
+  u.armL.rotation.z = 0;
   if (mode === 'work') { u.phase += dt * 6; u.armR.rotation.x = -1.2 + Math.sin(u.phase) * 0.8; u.armL.rotation.x = -0.4; u.legL.rotation.x = u.legR.rotation.x = 0; u.torso.rotation.x = 0.25; return; }
   if (mode === 'sit') { u.legL.rotation.x = u.legR.rotation.x = -1.5; u.hips.position.y = 0.5; u.armL.rotation.x = u.armR.rotation.x = -0.6; return; }
   u.hips.position.y = 0.95; u.torso.rotation.x = speed > 4 ? 0.15 : 0;

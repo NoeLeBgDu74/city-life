@@ -7,7 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { TEX, textTexture } from './textures.js';
-import { M, SHARED, makeBuilding, applyProgress, mergeGroup } from './models.js';
+import { M, SHARED, makeBuilding, applyProgress, mergeGroup, makePiles } from './models.js';
 import { BLOCK, N, ROAD_HW, SIDEWALK, nodeX, nodeZ, CURB_H, clamp } from './config.js';
 
 export class World {
@@ -250,7 +250,16 @@ export class World {
   updateView(lotId, t) {
     const v = this.views.get(lotId); if (!v) return;
     const b = this.city.s.lots[lotId].b;
-    if (b.state === 'site') { const site = this.city.s.sites.find(s => s.id === b.site); if (site) applyProgress(v, site.stage, site.p, t); }
+    if (b.state === 'site') {
+      const site = this.city.s.sites.find(s => s.id === b.site);
+      if (site) {
+        applyProgress(v, site.stage, site.p, t);
+        // matériaux déposés sur le chantier
+        const all = { ...site.stock }; for (const m in site.pre || {}) all[m] = (all[m] || 0) + site.pre[m];
+        const sig = JSON.stringify(all);
+        if (v.userData.pileSig !== sig) { v.userData.pileSig = sig; if (v.userData.piles) { v.remove(v.userData.piles); v.userData.piles.traverse(o => o.geometry?.dispose()); } v.userData.piles = makePiles(all); v.add(v.userData.piles); }
+      }
+    }
     else { applyProgress(v, 5, 0, t); if (v.userData.far) { v.userData.parts.garden.visible = false; v.userData.parts.finish.visible = false; } }
   }
   rebuildColliders() {

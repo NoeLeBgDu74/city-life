@@ -110,7 +110,7 @@ export class Player {
   update(dt, clock) {
     if (this.interior) { this.updateInterior(dt); return; }
     if (this.mode === 'walk') this.walk(dt); else this.drive(dt);
-    this.updateCamera(dt);
+    if (!this.noCam) this.updateCamera(dt);
     this.s.pos = { x: this.pos.x, z: this.pos.z, h: this.h };
     // invite contextuelle
     this.prompt = '';

@@ -42,6 +42,7 @@ class Game {
     this.cons = new Construction(this.city, this.net, this.veh, this.sched);
     this.people = new People(this.city, this.net, this.veh, this.cons, this.world.scene, this.sched);
     this.player = new Player(this.world, this.city, this.veh, this.net);
+    this.people.world = this.world;
     this.jobs = new Jobs(this.city, this.net, this.veh, this.people, this.cons, this.world, this.sched);
     this.jobs.player = this.player; this.player.jobs = this.jobs;
     this.hud = new HUD(this); this.jobs.ui = this.hud;
@@ -108,7 +109,7 @@ class Game {
     try { this.frame(now); } catch (e) { if (!this._errT || now - this._errT > 5000) { this._errT = now; console.error('CITY LIFE frame error', e); } }
   }
   frame(now) {
-    const dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
+    const dt = Math.max(0, Math.min(0.1, (now - this.last) / 1000)); this.last = now;
     const st = this.city.s;
     const running = !this.paused && !this.menuPaused;
     let speed = SPEEDS[st.time.speedIdx];
@@ -131,13 +132,14 @@ class Game {
       this.weather.update(dMin, st.time.min, this.clock.season);
     }
     this.jobs.update(running ? dt : 0, dMin, this.clock);
+    this.player.noCam = !!this.spectate;
     if (!this.menuPaused) this.player.update(dt, this.clock);
     // caméra spectateur
     if (this.spectate) {
       const p = this.spectatePos(); this.specYaw += dt * 0.12;
       const site = this.spectate.site && this.city.s.sites.find(x => x.id === this.spectate.site);
       const vh = site && site.kind === 'building' ? (this.world.views.get(site.lot)?.userData.H || 10) : 6;
-      const d = this.spectate.site ? 45 + vh * 0.8 : 14, cam = this.world.camera;
+      const d = (this.spectate.site ? 45 + vh * 0.8 : 14) * (this.player.dist / 7), cam = this.world.camera;   // molette = zoom
       const want = new THREE.Vector3(p.x + Math.sin(this.specYaw) * d, (p.y || 1.5) + (this.spectate.site ? vh * 0.6 + d * 0.6 : d * 0.55), p.z + Math.cos(this.specYaw) * d);
       cam.position.lerp(want, Math.min(1, dt * 3)); cam.lookAt(p.x, (p.y || 1.5) + (this.spectate.site ? vh * 0.35 : 0), p.z);
       if ((this.specLabT = (this.specLabT || 0) + dt) > 0.5) { this.specLabT = 0; this.updateSpecLabel(); }
@@ -146,8 +148,9 @@ class Game {
     this.t += dt;
     this.world.updateAtmosphere(this.clock, this.weather, dt * Math.max(1, speed / 4), focus);
     this.world.update(dt, st.time.min * 4, this.clock);
-    this.veh.render(simDt, this.world.camera.position, st.time.min * 4);
-    this.people.render(dt, this.world.camera.position, this.clock, simDt);
+    const adt = running ? dt * Math.min(speed, 4) : 0;   // animations : vitesse plafonnée pour rester lisibles
+    this.veh.render(simDt, this.world.camera.position, st.time.min * 4, adt);
+    this.people.render(dt, this.world.camera.position, this.clock, simDt, adt);
     this.hud.update(dt);
     this.world.render();
     // sauvegarde automatique toutes les 30 s

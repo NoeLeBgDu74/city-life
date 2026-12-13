@@ -274,7 +274,61 @@ export class People {
   }
 
   // ---------- rendu ----------
-  render(dt, camPos, clock, simDt) {
+  // Cycle de travail d'un ouvrier : où il est, ce qu'il fait (selon l'étape du chantier)
+  workerPose(a, c, site, k, adt, clock) {
+    const T = a.task || (a.task = { phase: 'work', t: Math.random() * 5, spot: null });
+    const rnd = (n) => { const h = Math.sin((c.id * 97 + n * 13 + (T.n || 0) * 7) * 12.9898) * 43758.5; return h - Math.floor(h); };
+    if (site.kind === 'road') {
+      const pl = this.cons.place(site); if (!pl) return null;
+      const e = this.net.edges[site.edge]; const other = pl.node === e.a ? e.b : e.a;
+      T.t += adt; if (T.t > 14) { T.t = 0; T.n = (T.n || 0) + 1; }
+      const along = Math.min(0.85, 0.15 + site.p * 0.6 + rnd(1) * 0.2);
+      const p = this.net.lanePoint(pl.node, other, along, (k % 3 - 1) * 2.5);
+      const d = this.net.dir(pl.node, other);
+      return { x: p.x, y: 0, z: p.z, h: Math.atan2(d.x, d.z) + (k % 2 ? Math.PI : 0), mode: site.stage === 2 && k % 3 === 0 ? 'hammer' : 'dig' };
+    }
+    const v = this.world?.views.get(site.lot); if (!v) return null;
+    const { W, D, z0, NF, FH } = v.userData; const roofY = v.userData.roofY;
+    const S = site.stage + site.p;
+    const pile = [-9, 2.5 + (k % 3) * 1.2];
+    // point de travail selon l'étape
+    const workSpot = () => {
+      const side = Math.floor(rnd(2) * 4); const u = rnd(3) * 2 - 1;
+      let lx, lz, y = 0, mode = 'hammer';
+      const edge = (off) => side === 0 ? [u * W / 2, z0 + D / 2 + off] : side === 1 ? [u * W / 2, z0 - D / 2 - off] : side === 2 ? [W / 2 + off, z0 + u * D / 2] : [-W / 2 - off, z0 + u * D / 2];
+      if (site.stage === 0) { [lx, lz] = edge(-1.2); mode = 'dig'; }
+      else if (site.stage === 1) { lx = u * (W / 2 - 1); lz = z0 + (rnd(4) * 2 - 1) * (D / 2 - 1); y = 0.45 * Math.min(1, site.p * 1.2); mode = 'dig'; }
+      else if (site.stage === 2) { const fl = Math.min(NF - 1, Math.floor(Math.min(0.999, site.p) * NF)); [lx, lz] = side < 2 ? [u * (W / 2 - 0.8), side === 0 ? z0 + D / 2 + 1.5 : z0 - D / 2 - 1.0] : edge(1.0); y = 0.45 + fl * FH + (side === 0 && fl > 0 ? -0.3 : 0); mode = 'hammer'; if (side !== 0) y = 0.45 + fl * FH; }
+      else if (site.stage === 3) { lx = u * (W / 2 - 1.5); lz = z0 + (rnd(4) * 2 - 1) * (D / 2 - 1.5); y = roofY + 0.4; mode = 'hammer'; }
+      else { [lx, lz] = edge(0.6); y = 0; mode = rnd(5) < 0.6 ? 'paint' : 'hammer'; }
+      return { lx, lz, y, mode };
+    };
+    // les étapes 2 à 4 alternent transport depuis la pile et travail ; 0 et 1 restent au poste
+    const carries = site.stage >= 2 && k % 3 !== 2;
+    T.t += adt;
+    if (!T.spot) T.spot = workSpot();
+    let lx, lz, y, mode, face = null;
+    const sp = T.spot;
+    if (!carries) { if (T.t > 10) { T.t = 0; T.n = (T.n || 0) + 1; T.spot = workSpot(); } lx = sp.lx; lz = sp.lz; y = sp.y; mode = sp.mode; }
+    else {
+      const dist = Math.hypot(sp.lx - pile[0], sp.lz - pile[1]) + sp.y * 1.5; const walk = dist / 1.3;
+      const cyc = walk * 2 + 8 + 2; const t = T.t % cyc;
+      if (T.t > cyc) { T.t = 0; T.n = (T.n || 0) + 1; T.spot = workSpot(); }
+      if (t < walk) { const q = t / walk; lx = pile[0] + (sp.lx - pile[0]) * q; lz = pile[1] + (sp.lz - pile[1]) * q; y = sp.y * Math.max(0, (q - 0.6) / 0.4); mode = 'carry'; face = [sp.lx - pile[0], sp.lz - pile[1]]; }
+      else if (t < walk + 8) { lx = sp.lx; lz = sp.lz; y = sp.y; mode = sp.mode; }
+      else if (t < walk * 2 + 8) { const q = (t - walk - 8) / walk; lx = sp.lx + (pile[0] - sp.lx) * q; lz = sp.lz + (pile[1] - sp.lz) * q; y = sp.y * Math.max(0, 1 - q / 0.4); mode = 'walk'; face = [pile[0] - sp.lx, pile[1] - sp.lz]; }
+      else { lx = pile[0]; lz = pile[1]; y = 0; mode = 'dig'; }
+    }
+    const w = this.lotWorld(site.lot, lx, lz);
+    const cw = this.lotWorld(site.lot, 0, z0);
+    let h;
+    if (face) { const r = w.r; const fx = face[0] * Math.cos(r) + face[1] * Math.sin(r), fz = -face[0] * Math.sin(r) + face[1] * Math.cos(r); h = Math.atan2(fx, fz); }
+    else h = Math.atan2(cw.x - w.x, cw.z - w.z);
+    if (site.stage === 1 || site.stage === 3) h += rnd(6) * 2 - 1;
+    return { x: w.x, y, z: w.z, h, mode };
+  }
+
+  render(dt, camPos, clock, simDt, adt = dt) {
     const s = this.city.s;
     // ouvriers visibles sur les chantiers et enfants au jardin
     for (const c of s.citizens) {
@@ -285,10 +339,9 @@ export class People {
         const site = s.sites.find(x => x.id === c.site);
         if (site) {
           const k = site._wk = (site._wk || {}); if (k[c.id] === undefined) k[c.id] = Object.keys(k).length;
-          let p;
-          if (site.kind === 'building') p = this.workSpot(site, k[c.id]);
-          else { const pl = this.cons.place(site); if (pl) p = { x: pl.center.x + (k[c.id] % 4 - 1.5) * 4, z: pl.center.z + (k[c.id] % 2) * 1.5 }; }
-          if (p) { a.x = p.x; a.z = p.z; show = this.cons.workTime(clock); mode = 'work'; if (site.kind === 'building') { const L = this.net.lots[site.lot]; a.h = Math.atan2(L.cx - a.x, L.cz - a.z); } }
+          const working = this.cons.workTime(clock);
+          const p = working ? this.workerPose(a, c, site, k[c.id], adt, clock) : null;
+          if (p) { a.x = p.x; a.z = p.z; a.y = p.y; a.h = p.h; a._act = p.mode; show = true; mode = 'work'; }
         }
       } else if (c.state === 'taxi') { show = true; mode = 'idle'; a.mode = 'wait';
       } else if (c.state === 'home' && !c.adult && clock.hour > 10 && clock.hour < 18.5 && this.city.s.weather.cur !== 'pluie') {
@@ -304,8 +357,9 @@ export class People {
     for (const a of this.agents.values()) { if (!a.mesh || !a.mesh.visible) continue; a._d = Math.hypot(a.x - camPos.x, a.z - camPos.z); if (a._d > 160) { a.mesh.visible = false; continue; } vis.push(a); }
     if (vis.length > 70) { vis.sort((p, q) => p._d - q._d); for (const a of vis.splice(70)) a.mesh.visible = false; }
     for (const a of vis) {
-      a.mesh.position.set(a.x, 0.15, a.z); a.mesh.rotation.y = a.h;
-      if (a.mode === 'walk') animateHuman(a.mesh, a.speed * Math.min(3, simDt / Math.max(dt, 1e-4)), dt);
+      a.mesh.position.set(a.x, 0.15 + (a.mode === 'work' ? (a.y || 0) : 0), a.z); a.mesh.rotation.y = a.h;
+      if (a.mode === 'work') animateHuman(a.mesh, a._act === 'walk' ? 1.3 : 0, adt, a._act === 'walk' ? 'walk' : a._act || 'work');
+      else if (a.mode === 'walk') animateHuman(a.mesh, a.speed * Math.min(3, simDt / Math.max(dt, 1e-4)), dt);
       else if (a._play === 'walk') animateHuman(a.mesh, 1.2, dt);
       else if (a.mode === 'work') animateHuman(a.mesh, 0, dt, 'work');
       else animateHuman(a.mesh, 0, dt);
