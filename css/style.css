@@ -1,0 +1,8 @@
+:root{--bg:rgba(12,17,26,.78);--line:rgba(255,255,255,.09);--txt:#e9eef5;--mut:#8b97a8;--acc:#38e1ff;--gold:#f2c14e}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#0b0f16;color:var(--txt);font-family:Inter,"Segoe UI",system-ui,sans-serif}
+canvas#game{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;cursor:pointer}
+.muted{color:var(--mut);font-size:12px}
+.panel{background:var(--bg);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#loading{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:16px;background:#0b0f16;z-index:50;letter-spacing:.1em;color:var(--mut)}
+.spin{width:44px;height:44px;border:3px solid rgba(255,255,255,.1);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}

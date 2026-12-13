@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CITY LIFE — The Living World</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/hud.css">
+<link rel="stylesheet" href="css/menus.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- MENU PRINCIPAL -->
+<div id="menu">
+  <div class="menuBg"></div>
+  <div class="menuCard">
+    <div class="logo">CITY<span>LIFE</span></div>
+    <div class="tag">THE LIVING WORLD</div>
+    <p class="pitch">Un village européen qui grandit tout seul. Des camions livrent, des ouvriers bâtissent, des familles s'installent. Vous, vous y vivez.</p>
+    <div id="mainBtns">
+      <button id="btnContinue" class="primary" style="display:none">Continuer</button>
+      <div id="saveInfo" class="muted"></div>
+      <button id="btnNew">Nouvelle vie</button>
+    </div>
+    <div id="newPanel" style="display:none">
+      <label>Votre nom<input id="pName" maxlength="24" placeholder="Alex Moreau"></label>
+      <label>Teint<div class="sw" id="skinSw"></div></label>
+      <label>Tenue<div class="sw" id="shirtSw"></div></label>
+      <button id="btnStart" class="primary">Emménager à Valbourg</button>
+    </div>
+  </div>
+  <div class="credits">Three.js · modèles procéduraux · simulation autonome</div>
+</div>
+<div id="loading"><div class="spin"></div><div>Construction du monde…</div></div>
+
+<!-- HUD -->
+<div id="hud" style="display:none">
+  <div id="topLeft" class="panel">
+    <div class="row"><div id="clockTime">--:--</div><div><div id="clockDate"></div><div id="weather"></div></div></div>
+    <div id="speedBar"><button id="pauseBtn" title="Pause (P)">❚❚</button><button data-i="0">×1</button><button data-i="1">×2</button><button data-i="2">×5</button><button data-i="3">×10</button><button data-i="4">×50</button></div>
+  </div>
+  <div id="topRight" class="panel">
+    <div id="money">0 €</div>
+    <div id="pname"></div><div id="plevel" class="muted"></div>
+    <div class="need"><span>🍽</span><div class="nb"><i id="needFood"></i></div></div>
+    <div class="need"><span>⚡</span><div class="nb"><i id="needEnergy"></i></div></div>
+  </div>
+  <div id="missionBox" class="panel"><div class="lbl">MISSION</div><div id="mission"></div></div>
+  <div id="news"></div>
+  <div id="toasts"></div>
+  <div id="prompt"></div>
+  <div id="progress"><div id="progressLbl"></div><div class="pb"><i id="progressBar"></i></div></div>
+  <div id="siteInfo" class="panel"></div>
+  <div id="mmWrap" class="panel"><canvas id="minimap" width="230" height="230"></canvas></div>
+  <div id="speedo" class="panel"><div id="vehName"></div><div><b id="kmh">0</b> km/h</div><div class="nb fuel"><i id="fuel"></i></div></div>
+  <div id="bottomHint">Tab : la ville · H : aide · V : vue 1ʳᵉ/3ᵉ personne · 1-5 : vitesse du temps <span id="fps"></span><i id="saveDot"></i></div>
+  <div id="specBar"><span id="specLabel"></span><button onclick="game.stopSpectate()">Retour au personnage (Échap)</button></div>
+  <div id="sleepOverlay"></div>
+</div>
+
+<!-- STATISTIQUES -->
+<div id="stats">
+  <div class="statsHead"><h2>Valbourg</h2><div id="statsTabs"><button data-tab="ville">Ville</button><button data-tab="chantiers">Chantiers</button><button data-tab="entreprises">Entreprises</button><button data-tab="habitants">Habitants</button><button data-tab="histoire">Histoire</button><button data-tab="joueur">Moi</button></div><button id="statsClose">✕</button></div>
+  <div id="statsBody"></div>
+</div>
+
+<div id="help" class="panel">
+  <h3>Commandes</h3>
+  <table>
+    <tr><td>ZQSD / WASD / flèches</td><td>se déplacer · conduire</td></tr>
+    <tr><td>Maj</td><td>courir</td></tr><tr><td>Espace</td><td>sauter · frein à main</td></tr>
+    <tr><td>E</td><td>monter / descendre · entrer · interagir</td></tr>
+    <tr><td>V</td><td>caméra 1ʳᵉ / 3ᵉ personne</td></tr><tr><td>Clic maintenu + glisser (ou double-clic) · molette</td><td>regarder · zoom</td></tr>
+    <tr><td>1 … 5 · P</td><td>vitesse du temps ×1 ×2 ×5 ×10 ×50 · pause</td></tr>
+    <tr><td>Tab / M</td><td>statistiques, chantiers, habitants, histoire</td></tr>
+    <tr><td>F5 · Échap</td><td>sauvegarder · menu</td></tr>
+  </table>
+  <p class="muted">Pour gagner de l'argent : prenez un taxi au <b>Garage Central</b> ou un camion au <b>Négoce Matériaux du Val</b> (sud-est du village). Votre maison est entourée en bleu sur la mini-carte.</p>
+</div>
+<div id="pauseMenu"><div class="menuCard small"><h2>Pause</h2><button id="btnResume" class="primary">Reprendre</button><button id="btnSave">Sauvegarder</button><button id="btnQuality">Qualité graphique : moyenne</button><button id="btnQuit">Sauvegarder et quitter</button></div></div>
+<div id="report" class="panel"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

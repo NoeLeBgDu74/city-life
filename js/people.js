@@ -1,0 +1,272 @@
+// Habitants : emplois du temps, déplacements physiques (à pied / en voiture), ouvriers, arrivées et départs
+import * as THREE from 'three';
+import { makePath, samplePath } from './roads.js';
+import { makeHuman, animateHuman, randomLook } from './models.js';
+import { WALK_OFF, WORK_START, WORK_END, rand, pick, GAME_MIN_PER_SEC } from './config.js';
+
+const WALK = 1.45;
+
+export class People {
+  constructor(city, net, vehicles, construction, scene, sched) {
+    this.city = city; this.net = net; this.veh = vehicles; this.cons = construction; this.scene = scene; this.sched = sched;
+    this.agents = new Map();   // citoyen -> agent piéton
+    this.tmp = {};
+    this.taxiHook = null;      // fonction(c, dest) -> true si une course de taxi est demandée
+    city.on((ev, data) => { if (ev === 'familyLeaving') this.leave(data); if (ev === 'citizenRemoved') this.drop(data); });
+  }
+  lotWorld(lotId, lx, lz) { return this.veh.lotToWorld(lotId, lx, lz); }
+  look(c) { if (!c.look) { c.look = randomLook(); } return c.look; }
+
+  agentFor(c) {
+    let a = this.agents.get(c.id);
+    if (!a) { a = { c, mesh: null, mode: 'idle', path: null, d: 0, x: 0, z: 0, h: 0, speed: 0, onArrive: null }; this.agents.set(c.id, a); }
+    return a;
+  }
+  meshFor(a) {
+    if (!a.mesh) {
+      const look = { ...this.look(a.c) };
+      if (a.c.job && this.city.company(a.c.job)?.type === 'depot') look.vest = true;
+      a.mesh = makeHuman(look, a.c.adult ? 1 : 0.6 + Math.min(0.35, a.c.age / 40));
+      this.scene.add(a.mesh);
+    }
+    return a.mesh;
+  }
+  drop(id) { const a = this.agents.get(id); if (a?.mesh) this.scene.remove(a.mesh); this.agents.delete(id); }
+
+  // position (front + point) d'un lieu
+  placeOf(dest) {
+    if (dest.ext) return { front: { a: this.net.adj[this.net.extNode][0].to, b: this.net.extNode, t: 0.9 } };
+    if (dest.site) {
+      const site = this.city.s.sites.find(s => s.id === dest.site); if (!site) return null;
+      if (site.kind === 'building') { const w = this.workSpot(site, dest.slot || 0); return { front: this.net.lots[site.lot].front, door: w, lot: site.lot }; }
+      const pl = this.cons.place(site); if (!pl) return null;
+      return { front: pl.front, door: { x: pl.center.x + rand(-6, 6), z: pl.center.z + rand(-2, 2) } };
+    }
+    const L = this.net.lots[dest.lot]; const b = this.city.s.lots[dest.lot].b;
+    const dz = b?.type === 'house' ? 4.5 : 7.5;
+    return { front: L.front, door: this.lotWorld(dest.lot, 0, dz), lot: dest.lot };
+  }
+  workSpot(site, k) {
+    const spots = [[-6, 5], [6, 5], [-6, -6], [6, -6], [0, 6], [-3, -7], [3, 4.5], [7, 0]];
+    const [lx, lz] = spots[k % spots.length];
+    return this.lotWorld(site.lot, lx, lz);
+  }
+  curPlace(c) {
+    if (c.state === 'site' && c.site) return this.placeOf({ site: c.site });
+    if (c.loc != null && c.loc >= 0) return this.placeOf({ lot: c.loc });
+    return null;
+  }
+  dist(p1, p2) { const a = this.net.lanePoint(p1.front.a, p1.front.b, p1.front.t, 0), b = this.net.lanePoint(p2.front.a, p2.front.b, p2.front.t, 0); return Math.hypot(a.x - b.x, a.z - b.z); }
+
+  // Lance un déplacement vers dest {lot}|{site}|{ext}. stateAfter = état à l'arrivée
+  go(c, dest, stateAfter, cb) {
+    const from = this.curPlace(c), to = this.placeOf(dest);
+    if (!from || !to) return false;
+    const dist = this.dist(from, to);
+    // voiture du foyer garée ici ?
+    const carAg = c.car ? this.veh.agents.get(c.car) : null;
+    const carHere = carAg && carAg.mode === 'parked' && carAg.lot === c.loc && !carAg.v.busy && c.adult;
+    const done = () => { c.state = stateAfter; if (dest.lot != null) c.loc = dest.lot; if (dest.site) { c.loc = -2; } cb && cb(); this.hide(c); };
+    if (carHere && dist > 110 && !dest.ext) {
+      const target = dest.site ? (to.lot != null ? { lot: to.lot } : { front: to.front, pose: to.door }) : { lot: dest.lot };
+      carAg.v.busy = true;
+      const ok = this.veh.drive(c.car, target, { onArrive: (a) => { a.v.busy = false; done(); this.afterCarArrive(c, a, to); } });
+      if (ok) { c.state = 'travel'; c.mode = 'car'; this.hide(c); return true; }
+      carAg.v.busy = false;
+    }
+    if (this.taxiHook && dist > 200 && !dest.ext && c.adult && this.taxiHook(c, dest, stateAfter, cb)) return true;
+    // à pied
+    const route = this.net.buildRoute(from.front, to.front, { off: WALK_OFF, inset: 7.4, walking: true, step: 2 });
+    if (!route) return false;
+    const pts = []; if (from.door) pts.push(from.door);
+    if (from.door) { const curb = this.net.lanePoint(from.front.a, from.front.b, from.front.t, WALK_OFF); pts.push(curb); }
+    pts.push(...route.pts);
+    if (to.door) pts.push(to.door);
+    const a = this.agentFor(c); this.meshFor(a);
+    a.path = makePath(pts); a.d = 0; a.mode = 'walk'; a.speed = WALK * (c.adult ? rand(0.9, 1.15) : 1.2) * (c.age > 70 ? 0.75 : 1);
+    a.onArrive = () => { a.mode = 'idle'; done(); };
+    a.mesh.visible = true;
+    c.state = 'travel'; c.mode = 'walk';
+    return true;
+  }
+  afterCarArrive(c, a, to) { }
+  hide(c) { const a = this.agents.get(c.id); if (a && a.mode !== 'walk' && a.mesh) a.mesh.visible = false; }
+
+  // ---------- emploi du temps ----------
+  update(dtSim, dtMin, clock) {
+    const s = this.city.s; const now = s.time.min; const h = clock.hour;
+    const workday = clock.weekday !== 0;
+    for (const c of s.citizens) {
+      if (c.state === 'travel' || c.state === 'away' || c.state === 'taxi' || c.state === 'ride') continue;
+      if (now < c.nextAct) continue;
+      c.nextAct = now + 4 + Math.random() * 6;
+      const job = c.job ? this.city.company(c.job) : null;
+      const workplace = job ? this.workplace(c, job) : null;
+      const startH = WORK_START - (this.travelEst(c, workplace) / 60) - 0.15;
+      if (job && workday && h >= startH && h < WORK_END - 0.5 && c.state !== 'work' && c.state !== 'site') {
+        if (workplace) { this.go(c, workplace, workplace.site ? 'site' : 'work', () => { if (workplace.site) { c.site = workplace.site; } }); if (workplace.site) c.site = workplace.site; continue; }
+      }
+      if ((c.state === 'work' || c.state === 'site') && (h >= WORK_END || h < 5 || !workday)) {
+        const shop = this.pickShop(c.food < 55 ? 'shop' : (Math.random() < 0.25 ? 'cafe' : null));
+        c.site = null;
+        if (shop && h < 20) this.go(c, { lot: shop.lot }, 'shop', () => this.visitShop(c, shop));
+        else this.go(c, { lot: c.home }, 'home');
+        continue;
+      }
+      // un ouvrier dont le chantier a changé
+      if (c.state === 'site' && workplace && workplace.site !== c.site && workday && h < WORK_END) { this.go(c, workplace, workplace.site ? 'site' : 'work', () => { c.site = workplace.site || null; }); continue; }
+      if (c.state === 'site' && !s.sites.some(x => x.id === c.site)) { c.site = null; this.go(c, workplace || { lot: c.home }, workplace?.site ? 'site' : (workplace ? 'work' : 'home')); continue; }
+      if (c.state === 'shop' || c.state === 'leisure') {
+        if (now > (c.stayUntil || 0)) this.go(c, { lot: c.home }, 'home');
+        continue;
+      }
+      if (c.state === 'home' && c.adult && h > 9 && h < 20.5) {
+        const free = !job || !workday || h > WORK_END;
+        if (free && (c.food < 40 || Math.random() < 0.05)) {
+          const shop = this.pickShop(c.food < 40 ? 'shop' : 'cafe');
+          if (shop) { this.go(c, { lot: shop.lot }, 'shop', () => this.visitShop(c, shop)); continue; }
+        }
+        if (free && Math.random() < 0.03) {   // promenade
+          const lots = s.lots.filter(l => l.b && l.b.state !== 'site' && l.id !== c.home);
+          const L = pick(lots); if (L) { this.go(c, { lot: L.id }, 'leisure', () => { c.stayUntil = now + 20 + Math.random() * 40; }); continue; }
+        }
+      }
+    }
+    // déplacement des piétons (temps simulé)
+    for (const a of this.agents.values()) {
+      if (a.mode !== 'walk' || !a.path) continue;
+      a.d += a.speed * dtSim;
+      samplePath(a.path, a.d, this.tmp);
+      a.x = this.tmp.x; a.z = this.tmp.z;
+      let dh = this.tmp.h - a.h; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; a.h += dh * Math.min(1, dtSim * 10);
+      if (a.d >= a.path.len) { const f = a.onArrive; a.onArrive = null; a.path = null; a.mode = 'idle'; f && f(); }
+    }
+  }
+  travelEst(c, dest) {
+    if (!dest) return 0; const from = this.placeOf({ lot: c.home }), to = this.placeOf(dest); if (!from || !to) return 0;
+    const d = this.dist(from, to) * 1.3; const car = c.car && c.adult;
+    return (d / (car && d > 110 ? 9 : WALK)) * GAME_MIN_PER_SEC;
+  }
+  workplace(c, job) {
+    if (job.type === 'depot') {
+      const sites = this.city.s.sites.filter(s => s.company === job.id);
+      if (sites.length) {
+        const idx = job.employees.indexOf(c.id);
+        const site = sites[idx % sites.length];
+        return { site: site.id, slot: Math.floor(idx / sites.length) };
+      }
+    }
+    return { lot: job.lot };
+  }
+  pickShop(kind) {
+    if (!kind) return null;
+    const list = this.city.s.companies.filter(x => x.open && x.type === kind);
+    return list.length ? pick(list) : null;
+  }
+  visitShop(c, shop) {
+    const now = this.city.s.time.min;
+    c.stayUntil = now + 15 + Math.random() * 30;
+    if (shop.type === 'shop') {
+      const price = Math.round(28 * (this.city.s.market.goodsIdx || 1));
+      if ((shop.stock.marchandises || 0) > 0 && c.cash > price) {
+        c.cash -= price; shop.cash += price; shop.revenue += price; c.food = 100;
+        shop.sold = (shop.sold || 0) + 1; if (shop.sold % 3 === 0) shop.stock.marchandises--;
+      } else c.happiness -= 5;
+    } else {
+      const price = 14 + Math.round(Math.random() * 12);
+      if (c.cash > price) { c.cash -= price; shop.cash += price; shop.revenue += price; c.food = Math.min(100, c.food + 35); c.happiness = Math.min(100, c.happiness + 4); }
+    }
+  }
+
+  // ---------- démographie physique ----------
+  hourly(clock) {
+    const s = this.city.s;
+    // nouvelles familles : elles arrivent en voiture par la départementale
+    const homes = this.city.freeHomes();
+    if (s.waitlist > 0 && homes.length && (this.city.vacantJobs() > 0 || Math.random() < 0.15) && clock.hour > 8 && clock.hour < 19) {
+      const lot = homes[0].id;
+      const ids = this.city.createFamily(lot, s.time.min, true);
+      s.waitlist--;
+      const fam = ids.map(id => this.city.citizen(id));
+      for (const c of fam) { c.state = 'away'; c.loc = -1; }
+      const b = s.lots[lot].b; b.residents = b.residents.filter(r => !ids.includes(r));
+      const car = this.city.addVehicle('car', 'fam' + fam[0].family, -1);
+      for (const c of fam) c.car = car.id;
+      this.veh.ensureAgent(car);
+      const ok = this.veh.drive(car.id, { lot }, { onArrive: () => {
+        this.city.settleFamily(lot, ids);
+        this.city.log(`La famille ${fam[0].last} (${ids.length} pers.) emménage ${this.net.edges[this.net.lots[lot].edge].name}.`, 'good');
+      } });
+      if (!ok) this.city.settleFamily(lot, ids);
+      else this.city.log(`Une nouvelle famille arrive à Valbourg par la D42…`);
+    }
+    // ravitaillement des commerces par un transporteur extérieur
+    for (const shop of s.companies.filter(x => x.open && x.type === 'shop')) {
+      if ((shop.stock.marchandises || 0) < 5 && !shop.restock && !shop.playerRestock) this.externalDelivery(shop);
+    }
+  }
+  externalDelivery(shop) {
+    const s = this.city.s;
+    let v = s.vehicles.find(x => x.owner === 'ext' && !x.busy);
+    if (!v) { if (s.vehicles.filter(x => x.owner === 'ext').length >= 2) return; v = this.city.addVehicle('flatbed', 'ext', -1, 0xb03a2e); }
+    const a = this.veh.ensureAgent(v);
+    v.busy = true; shop.restock = true;
+    this.veh.setCargo(a, 'marchandises', 1);
+    const ok = this.veh.drive(v.id, { lot: shop.lot }, { onArrive: (ag) => {
+      ag.unloading = true;
+      this.sched.after(10, () => {
+        ag.unloading = false; this.veh.setCargo(ag, null);
+        shop.stock.marchandises = (shop.stock.marchandises || 0) + 12; shop.cash -= 12 * 30; shop.restock = false;
+        this.veh.sendAway(v.id, 60 * 6, (x) => { x.v.busy = false; });
+      });
+    } });
+    if (!ok) { v.busy = false; shop.restock = false; }
+  }
+  leave(ids) {
+    const fam = ids.map(id => this.city.citizen(id)).filter(Boolean); if (!fam.length) return;
+    const carId = fam[0].car; const ag = carId ? this.veh.agents.get(carId) : null;
+    for (const c of fam) { c.state = 'away'; this.hide(c); }
+    const lot = fam[0].home; const b = this.city.s.lots[lot]?.b; if (b) b.residents = b.residents.filter(r => !ids.includes(r));
+    const bye = () => { for (const c of fam) this.city.removeCitizen(c); if (carId) { this.veh.removeAgent(carId); this.city.removeVehicle(carId); } };
+    if (ag && ag.mode === 'parked') { if (!this.veh.drive(carId, { ext: true }, { onArrive: bye })) bye(); }
+    else bye();
+  }
+
+  // ---------- rendu ----------
+  render(dt, camPos, clock, simDt) {
+    const s = this.city.s;
+    // ouvriers visibles sur les chantiers et enfants au jardin
+    for (const c of s.citizens) {
+      const a = this.agentFor(c);
+      if (a.mode === 'walk') { this.meshFor(a).visible = true; continue; }
+      let show = false, mode = 'idle';
+      if (c.state === 'site' && c.site) {
+        const site = s.sites.find(x => x.id === c.site);
+        if (site) {
+          const k = site._wk = (site._wk || {}); if (k[c.id] === undefined) k[c.id] = Object.keys(k).length;
+          let p;
+          if (site.kind === 'building') p = this.workSpot(site, k[c.id]);
+          else { const pl = this.cons.place(site); if (pl) p = { x: pl.center.x + (k[c.id] % 4 - 1.5) * 4, z: pl.center.z + (k[c.id] % 2) * 1.5 }; }
+          if (p) { a.x = p.x; a.z = p.z; show = this.cons.workTime(clock); mode = 'work'; if (site.kind === 'building') { const L = this.net.lots[site.lot]; a.h = Math.atan2(L.cx - a.x, L.cz - a.z); } }
+        }
+      } else if (c.state === 'taxi') { show = true; mode = 'idle'; a.mode = 'wait';
+      } else if (c.state === 'home' && !c.adult && clock.hour > 10 && clock.hour < 18.5 && this.city.s.weather.cur !== 'pluie') {
+        const L = this.net.lots[c.home];
+        const w = this.lotWorld(c.home, ((c.id * 37) % 14) - 7, 7 + ((c.id * 13) % 3));
+        a.x = w.x + Math.sin(clock.min * 0.05 + c.id) * 1.5; a.z = w.z; a.h = clock.min * 0.05 + c.id; show = true; mode = 'walk';
+      }
+      if (show) { const m = this.meshFor(a); m.visible = true; if (c.state !== 'taxi') a.mode = mode === 'work' ? 'work' : 'idle'; a._play = mode; }
+      else if (a.mesh) a.mesh.visible = false;
+    }
+    for (const a of this.agents.values()) {
+      if (!a.mesh || !a.mesh.visible) continue;
+      const far = Math.hypot(a.x - camPos.x, a.z - camPos.z) > 160;
+      if (far) { a.mesh.visible = false; continue; }
+      a.mesh.position.set(a.x, 0.15, a.z); a.mesh.rotation.y = a.h;
+      if (a.mode === 'walk') animateHuman(a.mesh, a.speed * Math.min(3, simDt / Math.max(dt, 1e-4)), dt);
+      else if (a._play === 'walk') animateHuman(a.mesh, 1.2, dt);
+      else if (a.mode === 'work') animateHuman(a.mesh, 0, dt, 'work');
+      else animateHuman(a.mesh, 0, dt);
+    }
+  }
+}
