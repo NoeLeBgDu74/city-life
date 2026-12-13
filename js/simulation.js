@@ -24,7 +24,15 @@ export function fastForward(city, minutes) {
     if (hour === 0) {
       city.daily(min);
       // courses abstraites
-      for (const c of s.citizens) if (c.food < 60) { const shop = pick(s.companies.filter(x => x.open && x.type === 'shop')); if (shop && (shop.stock.marchandises || 0) > 0 && c.cash > 28) { c.cash -= 28; shop.cash += 28; shop.revenue += 28; c.food = 100; shop.stock.marchandises -= 0.34; } }
+      const F = s.fridges || (s.fridges = {}); const done = new Set();
+      for (const c of s.citizens) {
+        c.food = 80; c.energy = 80; c.fun = Math.max(40, c.fun ?? 70);
+        if (!c.adult || done.has(c.family)) continue; done.add(c.family);
+        const f = F[c.family] || (F[c.family] = { food: 10, shopper: null }); const n = s.citizens.filter(x => x.family === c.family).length;
+        f.food = Math.max(0, f.food - n * 3);
+        const shop = pick(s.companies.filter(x => x.open && x.type === 'shop'));
+        if (f.food < n * 2 && shop && (shop.stock.marchandises || 0) > 0) { const p = n * 5, price = Math.round(p * 5.5); if (c.cash > price) { c.cash -= price; shop.cash += price; shop.revenue += price; f.food += p; shop.stock.marchandises = Math.max(0, shop.stock.marchandises - p / 12); } }
+      }
     }
     if (hour % 3 === 0) city.planner(min);
     // chantiers
@@ -66,7 +74,8 @@ export function fastForward(city, minutes) {
 export function normalizeLoaded(city) {
   const s = city.s;
   for (const site of s.sites) { site.ordered = {}; site.excavatorOn = false; site.excavatorComing = null; }
-  for (const c of s.citizens) { if (['travel', 'taxi', 'ride'].includes(c.state)) { c.state = 'home'; c.loc = c.home; } if (c.state === 'away' && c.home != null) { c.state = 'home'; c.loc = c.home; } c.nextAct = 0; }
+  for (const f of Object.values(s.fridges || {})) f.shopper = null;
+  for (const c of s.citizens) { if (c.bags) { const f = (s.fridges || {})[c.family]; if (f) f.food += c.bags; c.bags = 0; } if (['travel', 'taxi', 'ride'].includes(c.state)) { c.state = 'home'; c.loc = c.home; } if (c.state === 'away' && c.home != null) { c.state = 'home'; c.loc = c.home; } c.nextAct = 0; }
   for (const v of s.vehicles) { v.busy = false; if (!v.street && (v.lot == null || v.lot < 0)) { if (v.owner === 'ext') v.lot = -1; else { const co = typeof v.owner === 'number' ? city.company(v.owner) : null; v.lot = co ? co.lot : (s.citizens.find(c => c.car === v.id)?.home ?? s.player.home); } } }
   for (const co of s.companies) { co.restocking = false; co.restock = false; co.playerRestock = false; }
   for (const l of s.lots) if (l.b) l.b.residents = l.b.residents.filter(id => s.citizens.some(c => c.id === id));

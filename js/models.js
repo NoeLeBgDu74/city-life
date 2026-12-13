@@ -490,7 +490,12 @@ export function makeHuman(look, scale = 1) {
   }
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   g.scale.setScalar(scale);
-  g.userData = { hips, torso, head, armL, armR, legL, legR, tool, carry, phase: Math.random() * 6 };
+  // sacs de courses (cachés par défaut)
+  const bagRefs = [];
+  for (const arm of [armL, armR]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.14), M(arm === armL ? 0xf2efe6 : 0x3d7a4a, { r: 0.8 })); b.position.set(0, -0.86, 0); arm.add(b); bagRefs.push(b); }
+  const bagCtl = { set visible(v) { for (const o of bagRefs) o.visible = v; }, get visible() { return bagRefs[0]?.visible; } };
+  bagCtl.visible = false;
+  g.userData = { hips, torso, head, armL, armR, legL, legR, tool, carry, bags: bagCtl, phase: Math.random() * 6 };
   return g;
 }
 export function animateHuman(h, speed, dt, mode = 'walk') {

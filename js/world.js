@@ -214,6 +214,10 @@ export class World {
     const sg = this.signs.get(lotId); if (sg) { this.propGroup.remove(sg); this.signs.delete(lotId); }
     if (!lot.b) return;
     const v = makeBuilding(lot.b.type, lot.b.seed, lot.b.name);
+    if (['house', 'apartment', 'tower'].includes(lot.b.type)) {   // fenêtres propres au logement : allumées seulement si quelqu'un est réveillé
+      const wm = SHARED.winLit.clone(); v.userData.winMat = wm; v.userData.lotId = lotId;
+      v.traverse(o => { if (o.isMesh && o.material === SHARED.winLit) o.material = wm; });
+    }
     v.position.set(L.cx, CURB_H, L.cz); v.rotation.y = L.facing === -1 ? Math.PI : 0;
     if (lot.b.state === 'site') this.addSiteFence(v, lot);
     if (lot.b.state === 'abandoned') this.addAbandoned(v);
@@ -404,6 +408,13 @@ export class World {
     SHARED.lamp.emissiveIntensity = night > 0.35 ? 2.2 : 0;
     SHARED.winLit.emissiveIntensity = night > 0.3 ? 1.1 * night : 0;
     for (const c of SHARED.curtains) c.emissiveIntensity = night > 0.3 ? 1.3 * night : 0;
+    const awake = this.city._awake;
+    for (const [lotId, v] of this.views) {
+      const wm = v.userData.winMat; if (!wm) continue;
+      const n = awake ? (awake.get(lotId) || 0) : 1; const cap = { house: 4, apartment: 24, tower: 60 }[this.city.s.lots[lotId]?.b?.type] || 4;
+      const want = night > 0.3 && n > 0 ? 1.1 * night * Math.min(1, 0.45 + n / cap * 2) : 0;
+      wm.emissiveIntensity += (want - wm.emissiveIntensity) * 0.1;
+    }
     SHARED.head.emissiveIntensity = night > 0.4 || W.fog > 0.5 ? 2.5 : 0.15;
     SHARED.tail.emissiveIntensity = night > 0.4 ? 1.6 : 0.25;
     this.bloom.strength = 0.18 + night * 0.45;

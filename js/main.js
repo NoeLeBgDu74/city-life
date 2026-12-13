@@ -100,7 +100,8 @@ class Game {
   updateSpecLabel() {
     const t = this.spectate; if (!t) return; let txt = '';
     if (t.site) { const site = this.city.s.sites.find(x => x.id === t.site); txt = site ? `Chantier : ${this.hud.siteHTML(site).match(/<h4>(.*?)<\/h4>/)[1]}` : ''; }
-    else { const c = this.city.citizen(t.cit); if (c) { const st = { home: 'est chez lui/elle', work: 'travaille', site: 'travaille sur un chantier', shop: 'fait des courses', leisure: 'se promène', travel: c.mode === 'car' ? 'roule en voiture' : 'marche', away: 'est sur la route', taxi: 'attend un taxi', ride: 'est en taxi' }[c.state]; txt = `👁 ${c.first} ${c.last} ${st}${c.job ? ' · ' + this.city.company(c.job)?.name : ''}`; } }
+    else { const c = this.city.citizen(t.cit); if (c) { const ACT = { sleep: 'dort', reveil: 'se réveille', repas: 'mange', courses: 'fait les courses', cafe: 'boit un café', visite: 'rend visite à des amis', promenade: 'se promène', jogging: 'fait son jogging', jardin: 'jardine', repos: 'se repose au jardin', joue: 'joue dehors', tele: 'regarde la télé', menage: 'fait le ménage', lecture: 'lit un livre', maison: 'est chez lui/elle' };
+      const st = c.bags && c.state === 'travel' ? 'rentre avec ses sacs de courses' : (['home', 'leisure', 'shop'].includes(c.state) && ACT[c.act]) ? ACT[c.act] : { home: 'est chez lui/elle', work: 'travaille', site: 'travaille sur un chantier', shop: 'fait des courses', leisure: 'se promène', travel: c.mode === 'car' ? 'roule en voiture' : 'marche', away: 'est sur la route', taxi: 'attend un taxi', ride: 'est en taxi' }[c.state]; txt = `👁 ${c.first} ${c.last} ${st}${c.job ? ' · ' + this.city.company(c.job)?.name : ''}`; } }
     $('specLabel').textContent = txt;
   }
 
@@ -141,6 +142,7 @@ class Game {
       const vh = site && site.kind === 'building' ? (this.world.views.get(site.lot)?.userData.H || 10) : 6;
       const d = (this.spectate.site ? 45 + vh * 0.8 : 14) * (this.player.dist / 7), cam = this.world.camera;   // molette = zoom
       const want = new THREE.Vector3(p.x + Math.sin(this.specYaw) * d, (p.y || 1.5) + (this.spectate.site ? vh * 0.6 + d * 0.6 : d * 0.55), p.z + Math.cos(this.specYaw) * d);
+      if (!this.spectate.site) want.y = Math.max(want.y, (p.y || 0) + 6);   // jamais dans le plafond d'un magasin
       cam.position.lerp(want, Math.min(1, dt * 3)); cam.lookAt(p.x, (p.y || 1.5) + (this.spectate.site ? vh * 0.35 : 0), p.z);
       if ((this.specLabT = (this.specLabT || 0) + dt) > 0.5) { this.specLabT = 0; this.updateSpecLabel(); }
     }

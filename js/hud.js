@@ -168,7 +168,9 @@ export class HUD {
     } else if (this.tab === 'habitants') {
       const rows = s.citizens.slice().sort((a, b) => a.last.localeCompare(b.last)).map(x => {
         const job = x.job ? c.company(x.job)?.name : (x.retired ? 'Retraité(e)' : x.adult ? 'Sans emploi' : 'Enfant');
-        const st = { home: '🏠 chez soi', work: '💼 au travail', site: '🏗️ sur chantier', shop: '🛒 en courses', leisure: '☕ sortie', travel: x.mode === 'car' ? '🚗 en voiture' : '🚶 à pied', away: '🛣️ en route', taxi: '🚕 attend un taxi', ride: '🚕 en taxi' }[x.state] || x.state;
+        const ACT = { sleep: '😴 dort', reveil: '☀️ se réveille', repas: '🍽️ mange', courses: '🛒 fait les courses', cafe: '☕ au café', visite: '👋 chez des amis', promenade: '🚶 se promène', jogging: '🏃 fait son jogging', jardin: '🌱 jardine', repos: '🪑 se repose au jardin', joue: '⚽ joue dehors', tele: '📺 regarde la télé', menage: '🧹 fait le ménage', lecture: '📖 lit', maison: '🏠 chez soi' };
+        const st0 = { home: '🏠 chez soi', work: '💼 au travail', site: '🏗️ sur chantier', shop: '🛒 en courses', leisure: '☕ sortie', travel: x.mode === 'car' ? '🚗 en voiture' : '🚶 à pied', away: '🛣️ en route', taxi: '🚕 attend un taxi', ride: '🚕 en taxi' }[x.state] || x.state;
+        const st = x.bags && x.state === 'travel' ? '🛍️ rentre avec les courses' : (['home', 'leisure', 'shop'].includes(x.state) && ACT[x.act]) ? ACT[x.act] : st0;
         const age = Math.floor(x.age + (s.time.min - x.born) / (1440 * 28));
         return `<tr><td>${x.first} ${x.last}</td><td>${age} ans</td><td>${job}</td><td>${st}</td><td>${fmt(x.cash)} €</td><td><button class="obs" data-cit="${x.id}">👁</button></td></tr>`;
       }).join('');

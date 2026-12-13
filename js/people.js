@@ -96,7 +96,17 @@ export class People {
   update(dtSim, dtMin, clock) {
     const s = this.city.s; const now = s.time.min; const h = clock.hour;
     const workday = clock.weekday !== 0;
+    const awake = this.city._awake = new Map();
     for (const c of s.citizens) {
+      // besoins : faim, énergie, envie de sortir
+      if (c.energy == null) { c.energy = 80; c.fun = 70; }
+      const sleeping = c.state === 'home' && c.act === 'sleep';
+      c.food = Math.max(0, c.food - dtMin * (sleeping ? 0.035 : 0.1));
+      c.energy = sleeping ? Math.min(100, c.energy + dtMin * 0.17) : Math.max(0, c.energy - dtMin * (c.state === 'site' ? 0.095 : 0.075));
+      const relax = c.state === 'leisure' ? 0.25 : (c.state === 'home' && ['tele', 'jardin', 'repos', 'joue', 'lecture', 'repas'].includes(c.act)) ? 0.04 : -0.03;
+      c.fun = Math.max(0, Math.min(100, c.fun + dtMin * relax));
+      if ((c.state === 'work' || c.state === 'site') && h >= 12 && h < 13.5 && c.lunch !== Math.floor(now / 1440)) { c.lunch = Math.floor(now / 1440); c.food = Math.min(100, c.food + 50); c.cash -= 7; }   // pause déjeuner
+      if (c.state === 'home' && !sleeping) awake.set(c.home, (awake.get(c.home) || 0) + 1);
       if (c.state === 'travel' || c.state === 'away' || c.state === 'taxi' || c.state === 'ride') continue;
       if (now < c.nextAct) continue;
       c.nextAct = now + 4 + Math.random() * 6;
@@ -107,29 +117,20 @@ export class People {
         if (workplace) { this.go(c, workplace, workplace.site ? 'site' : 'work', () => { if (workplace.site) { c.site = workplace.site; } }); if (workplace.site) c.site = workplace.site; continue; }
       }
       if ((c.state === 'work' || c.state === 'site') && (h >= WORK_END || h < 5 || !workday)) {
-        const shop = this.pickShop(c.food < 55 ? 'shop' : (Math.random() < 0.25 ? 'cafe' : null));
-        if (shop && h < 20) this.go(c, { lot: shop.lot }, 'shop', () => this.visitShop(c, shop));
-        else this.go(c, { lot: c.home }, 'home');
+        const groceries = this.needsGroceries(c);
+        const shop = this.pickShop(groceries ? 'shop' : (c.fun < 45 && Math.random() < 0.4 ? 'cafe' : null));
+        if (shop && h < 20) { if (groceries) this.fridge(c).shopper = c.id; c.act = shop.type === 'shop' ? 'courses' : 'cafe'; this.go(c, { lot: shop.lot }, shop.type === 'shop' ? 'shop' : 'leisure', () => this.visitShop(c, shop)); }
+        else this.go(c, { lot: c.home }, 'home', () => { c.act = 'maison'; });
         continue;
       }
       // un ouvrier dont le chantier a changé
       if (c.state === 'site' && workplace && workplace.site !== c.site && workday && h < WORK_END) { this.go(c, workplace, workplace.site ? 'site' : 'work', () => { c.site = workplace.site || null; }); continue; }
       if (c.state === 'site' && !s.sites.some(x => x.id === c.site)) { this.go(c, workplace || { lot: c.home }, workplace?.site ? 'site' : (workplace ? 'work' : 'home')); continue; }
       if (c.state === 'shop' || c.state === 'leisure') {
-        if (now > (c.stayUntil || 0)) this.go(c, { lot: c.home }, 'home');
+        if (now > (c.stayUntil || 0)) this.goHome(c);
         continue;
       }
-      if (c.state === 'home' && c.adult && h > 9 && h < 20.5) {
-        const free = !job || !workday || h > WORK_END;
-        if (free && (c.food < 40 || Math.random() < 0.05)) {
-          const shop = this.pickShop(c.food < 40 ? 'shop' : 'cafe');
-          if (shop) { this.go(c, { lot: shop.lot }, 'shop', () => this.visitShop(c, shop)); continue; }
-        }
-        if (free && Math.random() < 0.03) {   // promenade
-          const lots = s.lots.filter(l => l.b && l.b.state !== 'site' && l.id !== c.home);
-          const L = pick(lots); if (L) { this.go(c, { lot: L.id }, 'leisure', () => { c.stayUntil = now + 20 + Math.random() * 40; }); continue; }
-        }
-      }
+      if (c.state === 'home') this.homeLife(c, h, now, job, workday);
     }
     // déplacement des piétons (temps simulé)
     for (const a of this.agents.values()) {
@@ -140,6 +141,64 @@ export class People {
       let dh = this.tmp.h - a.h; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI; a.h += dh * Math.min(1, dtSim * 10);
       if (a.d >= a.path.len) { const f = a.onArrive; a.onArrive = null; a.path = null; a.mode = 'idle'; f && f(); }
     }
+  }
+  // ---------- vie quotidienne ----------
+  fridge(c) { const F = this.city.s.fridges || (this.city.s.fridges = {}); return F[c.family] || (F[c.family] = { food: 10, shopper: null }); }
+  family(c) { return this.city.s.citizens.filter(x => x.family === c.family); }
+  needsGroceries(c) {
+    if (!c.adult) return false; const f = this.fridge(c);
+    if (f.shopper && f.shopper !== c.id && this.city.s.citizens.some(x => x.id === f.shopper && (x.state === 'shop' || x.bags))) return false;
+    return f.food < this.family(c).length * 2;
+  }
+  goHome(c) {
+    this.go(c, { lot: c.home }, 'home', () => {
+      if (c.bags) { const f = this.fridge(c); f.food += c.bags; c.bags = 0; f.shopper = null; this.city.s.stats && (this.city.s.stats.groceries = (this.city.s.stats.groceries || 0) + 1); }
+      c.act = 'maison'; c.actUntil = 0;
+    });
+  }
+  homeLife(c, h, now, job, workday) {
+    const s = this.city.s;
+    const wake = c.adult ? (job && workday ? 6.4 : 7.5) + (c.id % 5) * 0.1 : 7.2, bed = c.adult ? (c.age > 65 ? 21.8 : 22.6) + (c.id % 4) * 0.15 : 20.8;
+    const night = h >= bed || h < wake;
+    if (night) { c.act = 'sleep'; return; }
+    if (c.act === 'sleep') { c.act = 'reveil'; c.actUntil = now + 20; }
+    if (now < (c.actUntil || 0)) return;
+    const f = this.fridge(c);
+    // repas aux heures habituelles (ou quand on a faim)
+    const mealTime = (h > 7 && h < 8.5) || (h > 12 && h < 13.5) || (h > 19 && h < 20.5);
+    if ((mealTime && c.food < 75) || c.food < 30) {
+      if (f.food >= 1) { f.food -= 1; c.food = Math.min(100, c.food + 55); c.act = 'repas'; c.actUntil = now + 25; return; }
+    }
+    const free = !job || !workday || h > WORK_END || h < WORK_START - 2;
+    if (!c.adult) {   // enfants : jardin l'après-midi, sinon maison
+      c.act = h > 10 && h < 18.5 && s.weather.cur !== 'pluie' ? 'joue' : 'maison'; c.actUntil = now + 30; return;
+    }
+    if (!free || h < 8 || h > 20.5) { c.act = h > 20 ? 'tele' : 'maison'; c.actUntil = now + 20; return; }
+    // courses pour la famille
+    if (this.needsGroceries(c) && h < 19.5) {
+      const shop = this.pickShop('shop');
+      if (shop) { f.shopper = c.id; c.act = 'courses'; this.go(c, { lot: shop.lot }, 'shop', () => this.visitShop(c, shop)); return; }
+    }
+    const r = Math.random();
+    const rain = s.weather.cur === 'pluie';
+    // sorties quand on s'ennuie
+    if (c.fun < 55 && r < 0.35) {
+      const k = Math.random();
+      const cafe = this.pickShop('cafe');
+      if (cafe && k < 0.35 && c.cash > 20) { c.act = 'cafe'; this.go(c, { lot: cafe.lot }, 'leisure', () => this.visitShop(c, cafe)); return; }
+      if (k < 0.65) {   // visite chez des amis
+        const other = s.citizens.find(x => x.family !== c.family && x.adult && x.state === 'home' && x.act !== 'sleep' && Math.random() < 0.05);
+        if (other) { c.act = 'visite'; c.visit = other.home; this.go(c, { lot: other.home }, 'leisure', () => { c.stayUntil = now + 60 + Math.random() * 90; }); return; }
+      }
+      if (!rain) {   // promenade
+        const lots = s.lots.filter(l => l.b && l.b.state === 'built' && l.id !== c.home);
+        const L = pick(lots); if (L) { c.act = c.age < 45 && Math.random() < 0.3 ? 'jogging' : 'promenade'; this.go(c, { lot: L.id }, 'leisure', () => { c.stayUntil = now + 10 + Math.random() * 20; }); return; }
+      }
+    }
+    // à la maison : jardin, repos, télé
+    const house = s.lots[c.home]?.b?.type === 'house';
+    if (house && !rain && h > 9 && h < 19 && r < 0.45) { c.act = c.age > 60 || r < 0.15 ? 'repos' : 'jardin'; c.actUntil = now + 40 + Math.random() * 50; return; }
+    c.act = h > 19 ? 'tele' : pick(['maison', 'maison', 'menage', 'lecture']); c.actUntil = now + 30 + Math.random() * 30;
   }
   travelEst(c, dest) {
     if (!dest) return 0; const from = this.placeOf({ lot: c.home }), to = this.placeOf(dest); if (!from || !to) return 0;
@@ -166,14 +225,17 @@ export class People {
     const now = this.city.s.time.min;
     c.stayUntil = now + 15 + Math.random() * 30;
     if (shop.type === 'shop') {
-      const price = Math.round(28 * (this.city.s.market.goodsIdx || 1));
-      if ((shop.stock.marchandises || 0) > 0 && c.cash > price) {
-        c.cash -= price; shop.cash += price; shop.revenue += price; c.food = 100;
-        shop.sold = (shop.sold || 0) + 1; if (shop.sold % 3 === 0) shop.stock.marchandises--;
-      } else c.happiness -= 5;
+      // courses de la semaine pour toute la famille
+      const portions = Math.max(4, this.family(c).length * 5);
+      const famCash = this.family(c).filter(x => x.adult).reduce((a, x) => a + x.cash, 0);
+      const price = Math.round(portions * 5.5 * (this.city.s.market.goodsIdx || 1));
+      if ((shop.stock.marchandises || 0) > 0 && famCash > price) {
+        c.cash -= price; shop.cash += price; shop.revenue += price; c.bags = portions; c.act = 'courses';
+        shop.sold = (shop.sold || 0) + 1; shop.stock.marchandises = Math.max(0, shop.stock.marchandises - portions / 12);
+      } else { c.happiness -= 5; this.fridge(c).shopper = null; }
     } else {
       const price = 14 + Math.round(Math.random() * 12);
-      if (c.cash > price) { c.cash -= price; shop.cash += price; shop.revenue += price; c.food = Math.min(100, c.food + 35); c.happiness = Math.min(100, c.happiness + 4); }
+      if (c.cash > price) { c.cash -= price; shop.cash += price; shop.revenue += price; c.food = Math.min(100, c.food + 35); c.fun = Math.min(100, (c.fun || 50) + 25); c.happiness = Math.min(100, c.happiness + 4); c.act = 'cafe'; }
     }
   }
 
@@ -333,7 +395,7 @@ export class People {
     // ouvriers visibles sur les chantiers et enfants au jardin
     for (const c of s.citizens) {
       const a = this.agentFor(c);
-      if (a.mode === 'walk') { this.meshFor(a).visible = true; continue; }
+      if (a.mode === 'walk') { const m = this.meshFor(a); m.visible = true; if (m.userData.bags) m.userData.bags.visible = !!c.bags; continue; }
       let show = false, mode = 'idle';
       if (c.state === 'site' && c.site) {
         const site = s.sites.find(x => x.id === c.site);
@@ -344,12 +406,18 @@ export class People {
           if (p) { a.x = p.x; a.z = p.z; a.y = p.y; a.h = p.h; a._act = p.mode; show = true; mode = 'work'; }
         }
       } else if (c.state === 'taxi') { show = true; mode = 'idle'; a.mode = 'wait';
-      } else if (c.state === 'home' && !c.adult && clock.hour > 10 && clock.hour < 18.5 && this.city.s.weather.cur !== 'pluie') {
+      } else if (c.state === 'home' && c.adult && (c.act === 'jardin' || c.act === 'repos') && s.lots[c.home]?.b?.type === 'house') {
+        const w = this.lotWorld(c.home, ((c.id * 29) % 12) - 6, 7.2 + ((c.id * 7) % 3) * 0.6);
+        a.x = w.x; a.z = w.z; a.h = c.act === 'repos' ? w.r + Math.PI : (c.id * 1.7) % 6.28; show = true; mode = c.act === 'repos' ? 'sit' : 'garden';
+      } else if (c.state === 'leisure' && c.act === 'visite' && c.visit != null && s.lots[c.visit]?.b?.type === 'house' && clock.hour > 9 && clock.hour < 20 && s.weather.cur !== 'pluie') {
+        const w = this.lotWorld(c.visit, 3 + (c.id % 3), 7.6); a.x = w.x; a.z = w.z; a.h = w.r + Math.PI * 0.5; show = true; mode = 'sit';
+      } else if (c.state === 'home' && !c.adult && c.act === 'joue') {
         const L = this.net.lots[c.home];
         const w = this.lotWorld(c.home, ((c.id * 37) % 14) - 7, 7 + ((c.id * 13) % 3));
         a.x = w.x + Math.sin(clock.min * 0.05 + c.id) * 1.5; a.z = w.z; a.h = clock.min * 0.05 + c.id; show = true; mode = 'walk';
       }
       if (show) { const m = this.meshFor(a); m.visible = true; if (c.state !== 'taxi') a.mode = mode === 'work' ? 'work' : 'idle'; a._play = mode; }
+      if (a.mesh) { const u = a.mesh.userData; if (u.bags) u.bags.visible = !!c.bags && a.mode === 'walk'; }
       else if (a.mesh) a.mesh.visible = false;
     }
     // au plus 70 personnages détaillés, les plus proches de la caméra
@@ -361,6 +429,8 @@ export class People {
       if (a.mode === 'work') animateHuman(a.mesh, a._act === 'walk' ? 1.3 : 0, adt, a._act === 'walk' ? 'walk' : a._act || 'work');
       else if (a.mode === 'walk') animateHuman(a.mesh, a.speed * Math.min(3, simDt / Math.max(dt, 1e-4)), dt);
       else if (a._play === 'walk') animateHuman(a.mesh, 1.2, dt);
+      else if (a._play === 'sit') animateHuman(a.mesh, 0, dt, 'sit');
+      else if (a._play === 'garden') animateHuman(a.mesh, 0, adt, 'dig');
       else if (a.mode === 'work') animateHuman(a.mesh, 0, dt, 'work');
       else animateHuman(a.mesh, 0, dt);
     }

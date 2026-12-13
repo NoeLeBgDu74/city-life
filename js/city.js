@@ -182,7 +182,8 @@ export class City {
         if (co && co.open) { const tax = Math.round(co.wage * 0.12); this.pay(co, c, co.wage - tax); co.cash -= tax; if (townhall) townhall.cash += tax; }
       }
       if (c.retired) c.cash += 70;
-      c.food -= 28;
+      // humeur : nourri, reposé, sorti ?
+      c.happiness = Math.max(0, Math.min(100, c.happiness + (c.food > 40 ? 1 : -4) + ((c.energy ?? 80) > 30 ? 1 : -3) + ((c.fun ?? 70) > 35 ? 1 : -2)));
     }
     // loyers par foyer -> promoteur (propriétaire)
     const fams = new Map();
