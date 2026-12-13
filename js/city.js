@@ -51,7 +51,7 @@ export class City {
   // ---------- nouvelle partie ----------
   static newState(net, playerInfo) {
     const s = {
-      version: 1, created: Date.now(), savedAt: Date.now(),
+      version: 2, created: Date.now(), savedAt: Date.now(),
       time: { min: 6 * 60 + 30, speedIdx: 0 }, weather: {},
       roads: net.edges.map(e => ({ stage: e.stage, p: 0 })),
       lots: net.lots.map(l => ({ id: l.id, b: null })),

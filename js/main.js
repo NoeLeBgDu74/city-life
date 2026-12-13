@@ -165,7 +165,8 @@ function swatches(id, cols, cb) { const el = $(id); el.innerHTML = cols.map((c, 
 swatches('skinSw', SKIN, i => skinI = i); swatches('shirtSw', SHIRT, i => shirtI = i);
 (async () => {
   const saved = await loadGame(SLOT).catch(() => null);
-  if (saved) { $('btnContinue').style.display = 'block'; $('saveInfo').textContent = `Sauvegarde : ${saved.player.name} · population ${saved.citizens.length + 1} · ${new Date(saved.savedAt).toLocaleString('fr-FR')}`; }
+  if (saved && saved.version !== 2) { $('saveInfo').textContent = 'Ancienne sauvegarde (petite carte) incompatible avec la nouvelle grande ville : lancez une nouvelle vie.'; }
+  else if (saved) { $('btnContinue').style.display = 'block'; $('saveInfo').textContent = `Sauvegarde : ${saved.player.name} · population ${saved.citizens.length + 1} · ${new Date(saved.savedAt).toLocaleString('fr-FR')}`; }
   $('btnContinue').onclick = () => { $('loading').style.display = 'flex'; setTimeout(() => game.start(saved), 50); };
   $('btnNew').onclick = () => { $('newPanel').style.display = 'block'; $('mainBtns').style.display = 'none'; };
   $('btnStart').onclick = async () => {
