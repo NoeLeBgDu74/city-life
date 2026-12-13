@@ -87,6 +87,21 @@ export function initTextures() {
   });
 }
 
+// façade vitrée (un étage = une bande de 8 vitrages)
+export function curtainTextures(tint = '#2c4a66') {
+  const pane = (g, w, h, lit) => {
+    g.fillStyle = '#9aa3ab'; g.fillRect(0, 0, w, h);
+    for (let k = 0; k < 8; k++) {
+      const x = k * w / 8 + 4, y = 10, pw = w / 8 - 8, ph = h - 26;
+      if (lit === undefined) { const gr = g.createLinearGradient(x, y, x + pw, y + ph); gr.addColorStop(0, tint); gr.addColorStop(0.5, '#6f8fae'); gr.addColorStop(1, tint); g.fillStyle = gr; }
+      else g.fillStyle = Math.random() < lit ? `hsl(${35 + Math.random() * 15},90%,${55 + Math.random() * 20}%)` : '#000';
+      g.fillRect(x, y, pw, ph);
+    }
+    g.fillStyle = lit === undefined ? '#6d757c' : '#000'; g.fillRect(0, h - 14, w, 14);
+  };
+  return { map: canvas(512, 96, (g, w, h) => pane(g, w, h)), lit: canvas(512, 96, (g, w, h) => pane(g, w, h, 0.55)) };
+}
+
 export function textTexture(text, { w = 512, h = 128, bg = '#1c2a3a', fg = '#fff', font = 'bold 64px Segoe UI, Arial' } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, w, h);

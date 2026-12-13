@@ -1,7 +1,7 @@
 // Fabriques de modèles 3D procéduraux détaillés : bâtiments par étapes, véhicules, personnages
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { TEX, textTexture } from './textures.js';
+import { TEX, textTexture, curtainTextures } from './textures.js';
 
 const matCache = new Map();
 export function M(color, o = {}) {
@@ -32,6 +32,7 @@ export function initSharedMaterials() {
   SHARED.plank = M(0xffffff, { map: TEX.wood, r: 0.8 });
   SHARED.orange = M(0xff7a1a, { r: 0.6 });
   SHARED.yellow = M(0xf5c518, { r: 0.45, m: 0.2 });
+  SHARED.curtains = ['#24425e', '#2f4f4f', '#3b3f52', '#1f3a4f'].map(t => { const c = curtainTextures(t); return new THREE.MeshStandardMaterial({ map: c.map, emissiveMap: c.lit, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: 0.12, metalness: 0.75 }); });
 }
 
 function box(g, w, h, d, mat, x = 0, y = 0, z = 0, ry = 0) {
@@ -94,6 +95,8 @@ export const BTYPES = {
   office: { label: 'Bureaux', cost: 820000, cap: 0, jobs: 10 },
   factory: { label: 'Atelier industriel', cost: 900000, cap: 0, jobs: 12 },
   cafe: { label: 'Café-restaurant', cost: 220000, cap: 0, jobs: 3 },
+  tower: { label: 'Tour résidentielle', cost: 4200000, cap: 60, jobs: 0 },
+  hq: { label: 'Gratte-ciel de bureaux', cost: 5200000, cap: 0, jobs: 45 },
 };
 
 // Construit la vue d'un bâtiment, découpée en parties par étape de chantier
@@ -109,9 +112,11 @@ export function makeBuilding(type, seed, name = '') {
   else if (type === 'shop' || type === 'cafe') { W = 16; D = 12; NF = 1; FH = 4; roofKind = 'flat'; z0 = 0; }
   else if (type === 'townhall') { W = 18; D = 12; NF = 2; FH = 3.6; roofKind = 'mansard'; z0 = -1; }
   else if (type === 'office') { W = 17; D = 14; NF = 5; FH = 3.4; roofKind = 'flat'; z0 = -1; }
+  else if (type === 'tower' || type === 'hq') { W = 17; D = 17; NF = 12 + Math.floor(rnd() * 18); FH = 3.3; roofKind = 'flat'; z0 = -1; }
   else if (['depot', 'yard', 'garage', 'factory'].includes(type)) { W = type === 'factory' ? 20 : 15; D = type === 'factory' ? 16 : 11; NF = 1; FH = type === 'garage' ? 5 : 6.5; roofKind = 'shed'; z0 = -4.5; }
   const H = NF * FH;
-  const wallMat = type === 'house' && rnd() < 0.3 ? brick : (roofKind === 'shed' ? M(0xffffff, { map: TEX.metal, rep: [4, 1], r: 0.5, m: 0.5 }) : facade);
+  const glassy = type === 'tower' || type === 'hq';
+  const wallMat = glassy ? SHARED.curtains[Math.floor(rnd() * SHARED.curtains.length)] : type === 'house' && rnd() < 0.3 ? brick : (roofKind === 'shed' ? M(0xffffff, { map: TEX.metal, rep: [4, 1], r: 0.5, m: 0.5 }) : facade);
 
   // --- terrassement
   const pit = new THREE.Mesh(new THREE.BoxGeometry(W + 2, 0.2, D + 2), SHARED.dirt); pit.position.set(0, 0.1, z0); parts.pit.add(pit);
@@ -147,6 +152,7 @@ export function makeBuilding(type, seed, name = '') {
   } else if (roofKind === 'flat') {
     box(parts.roof, W + 0.2, 0.3, D + 0.2, SHARED.concrete, 0, roofY + 0.15, z0);
     for (const [x, z, w, d] of [[0, D / 2, W + 0.2, 0.25], [0, -D / 2, W + 0.2, 0.25], [W / 2, 0, 0.25, D], [-W / 2, 0, 0.25, D]]) box(parts.roof, w, 0.9, d, SHARED.trim, x, roofY + 0.6, z0 + z);
+    if (glassy) { cyl(parts.roof, 0.15, 0.25, 14, SHARED.chrome, 3, roofY + 7, z0); cyl(parts.roof, 4, 4, 0.2, SHARED.concrete, -3, roofY + 0.5, z0 + 2); box(parts.roof, 4, 3, 4, M(0x8a9096, { m: 0.6 }), 4, roofY + 1.5, z0 - 4); }
     if (type !== 'shop' && type !== 'cafe') { box(parts.roof, 2.2, 1.6, 2.2, M(0x9aa0a6, { m: 0.6, r: 0.4 }), W / 4, roofY + 1.1, z0); box(parts.roof, 3, 2.4, 2.6, SHARED.concrete, -W / 4, roofY + 1.4, z0 - 1); }
   } else { // shed : toit bac acier
     const r = gableRoof(D, W, 1.4, M(0x8e969c, { map: TEX.metal, rep: [6, 1], r: 0.45, m: 0.6 }), 0.3); r.rotation.y = Math.PI / 2; r.position.set(0, roofY, z0); parts.roof.add(r);
@@ -157,7 +163,7 @@ export function makeBuilding(type, seed, name = '') {
   const zf = z0 + D / 2;
   for (let f = 0; f < NF; f++) {
     const y = 0.45 + f * FH + FH * 0.55;
-    if (roofKind === 'shed') break;
+    if (roofKind === 'shed' || glassy) break;
     if ((type === 'shop' || type === 'cafe') && f === 0) continue;
     const nw = Math.max(2, Math.floor(W / 3.2));
     for (let k = 0; k < nw; k++) {
@@ -229,7 +235,8 @@ export function makeBuilding(type, seed, name = '') {
 
   for (const p of [parts.pit, parts.slab, parts.roof, parts.finish, parts.scaffold, parts.garden, ...parts.floors]) { mergeGroup(p); root.add(p); }
   // grue pour les grands bâtiments
-  if (type === 'apartment' || type === 'office' || type === 'townhall') { parts.crane = makeCrane(H + 12); parts.crane.position.set(-W / 2 - 3, 0, z0 - D / 2 - 2.5); root.add(parts.crane); }
+  if (glassy) { box(parts.finish, 6, 3.2, 0.1, SHARED.glass, 0, 0.45 + 1.6, zf + 0.06); box(parts.finish, 8, 0.3, 3, SHARED.concrete, 0, 0.45 + 3.4, zf + 1.5); const sg = box(parts.finish, 7, 0.9, 0.12, M(0xffffff, { map: textTexture(name || 'Résidence', { bg: '#0b1622', fg: '#cfe8ff' }), e: 0xffffff, ei: 0.4 }), 0, 0.45 + 4.1, zf + 0.1); sg.userData.keep = true; }
+  if (type === 'apartment' || type === 'office' || type === 'townhall' || glassy) { parts.crane = makeCrane(H + 12); parts.crane.position.set(-W / 2 - 3, 0, z0 - D / 2 - 2.5); root.add(parts.crane); }
   root.userData = { parts, W, D, H, NF, FH, z0, type, roofY };
   return root;
 }
@@ -349,7 +356,7 @@ export function makeVehicle(type, color = randomCarColor()) {
     box(body, 2.52, 0.3, 11.52, M(0x222222), 0, 0.55, 0);
     body.add(interior(4.6, 1.4));
     addWheels([[-1.05, 3.9, 1], [1.05, 3.9, 1], [-1.05, -3.3], [1.05, -3.3]], 0.5, 0.32);
-  } else if (type === 'flatbed' || type === 'mixer' || type === 'semi') {
+  } else if (type === 'flatbed' || type === 'mixer' || type === 'semi' || type === 'box' || type === 'garbage') {
     ud.len = 8.2; ud.wid = 2.45;
     const cab = new THREE.Group(); body.add(cab); cab.position.z = 2.9;
     box(cab, 2.45, 2.3, 2.1, paint, 0, 1.95, 0);
@@ -367,6 +374,14 @@ export function makeVehicle(type, color = randomCarColor()) {
       const dm = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.15, 4.4, 14), M(0xd9dde0, { r: 0.4, m: 0.3 })); dm.rotation.x = Math.PI / 2 - 0.15; drum.add(dm);
       for (let k = 0; k < 4; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 4.2), M(0xe86a17)); st.position.set(Math.cos(k * 1.57) * 1.0, Math.sin(k * 1.57) * 1.0, 0); st.rotation.x = -0.15; drum.add(st); }
       ud.drum = drum;
+    } else if (type === 'box') {
+      box(body, 2.5, 2.7, 5.8, M(0xf4f4f2, { r: 0.6 }), 0, 2.4, -1.3);
+      const logo = box(body, 0.02, 1.2, 3.6, M(0xffffff, { map: textTexture('TRANSPORTS RÉGIONAUX', { bg: '#b03a2e', fg: '#fff' }) }), 1.27, 2.6, -1.3); logo.userData.keep = true;
+      const logo2 = logo.clone(); logo2.position.x = -1.27; logo2.rotation.y = Math.PI; body.add(logo2);
+    } else if (type === 'garbage') {
+      box(body, 2.45, 2.4, 5.2, M(0x2e7d32, { r: 0.5, m: 0.2 }), 0, 2.25, -1.4);
+      box(body, 2.3, 1.6, 1.1, M(0x1b5e20), 0, 1.8, -4.3);
+      for (const s of [1, -1]) box(body, 0.06, 0.15, 5.0, SHARED.yellow, s * 1.24, 1.6, -1.4);
     }
     for (const s of [1, -1]) box(body, 0.25, 0.3, 0.05, SHARED.tail, s * 1.0, 1.1, -4.1);
     addWheels([[-1.05, 2.9, 1], [1.05, 2.9, 1], [-1.05, -2.0], [1.05, -2.0], [-1.05, -3.25], [1.05, -3.25]], 0.52, 0.34);
@@ -386,6 +401,7 @@ export function makeVehicle(type, color = randomCarColor()) {
     box(bucket, 0.9, 0.6, 0.6, M(0x444444, { m: 0.6 }), 0, -0.1, 0.25); bucket.rotation.x = 0.4;
     Object.assign(ud, { upper: up, boom, stick, bucket });
   }
+  if (['car', 'taxi', 'police', 'van', 'bus', 'box', 'garbage'].includes(type)) mergeGroup(body);   // carrosserie fusionnée : moins d'appels de rendu
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
   g.userData = ud;
   return g;

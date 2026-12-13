@@ -52,7 +52,7 @@ export class People {
     return this.lotWorld(site.lot, lx, lz);
   }
   curPlace(c) {
-    if (c.state === 'site' && c.site) return this.placeOf({ site: c.site });
+    if (c.state === 'site') return (c.site && this.placeOf({ site: c.site })) || c.lastPlace || this.placeOf({ lot: c.home });
     if (c.loc != null && c.loc >= 0) return this.placeOf({ lot: c.loc });
     return null;
   }
@@ -66,7 +66,7 @@ export class People {
     // voiture du foyer garée ici ?
     const carAg = c.car ? this.veh.agents.get(c.car) : null;
     const carHere = carAg && carAg.mode === 'parked' && carAg.lot === c.loc && !carAg.v.busy && c.adult;
-    const done = () => { c.state = stateAfter; if (dest.lot != null) c.loc = dest.lot; if (dest.site) { c.loc = -2; } cb && cb(); this.hide(c); };
+    const done = () => { c.state = stateAfter; if (dest.lot != null) c.loc = dest.lot; if (dest.site) { c.loc = -2; c.site = dest.site; c.lastPlace = { front: to.front, door: to.door, lot: to.lot }; } else c.site = null; cb && cb(); this.hide(c); };
     if (carHere && dist > 110 && !dest.ext) {
       const target = dest.site ? (to.lot != null ? { lot: to.lot } : { front: to.front, pose: to.door }) : { lot: dest.lot };
       carAg.v.busy = true;
@@ -108,14 +108,13 @@ export class People {
       }
       if ((c.state === 'work' || c.state === 'site') && (h >= WORK_END || h < 5 || !workday)) {
         const shop = this.pickShop(c.food < 55 ? 'shop' : (Math.random() < 0.25 ? 'cafe' : null));
-        c.site = null;
         if (shop && h < 20) this.go(c, { lot: shop.lot }, 'shop', () => this.visitShop(c, shop));
         else this.go(c, { lot: c.home }, 'home');
         continue;
       }
       // un ouvrier dont le chantier a changé
       if (c.state === 'site' && workplace && workplace.site !== c.site && workday && h < WORK_END) { this.go(c, workplace, workplace.site ? 'site' : 'work', () => { c.site = workplace.site || null; }); continue; }
-      if (c.state === 'site' && !s.sites.some(x => x.id === c.site)) { c.site = null; this.go(c, workplace || { lot: c.home }, workplace?.site ? 'site' : (workplace ? 'work' : 'home')); continue; }
+      if (c.state === 'site' && !s.sites.some(x => x.id === c.site)) { this.go(c, workplace || { lot: c.home }, workplace?.site ? 'site' : (workplace ? 'work' : 'home')); continue; }
       if (c.state === 'shop' || c.state === 'leisure') {
         if (now > (c.stayUntil || 0)) this.go(c, { lot: c.home }, 'home');
         continue;
@@ -183,13 +182,15 @@ export class People {
     const s = this.city.s;
     // nouvelles familles : elles arrivent en voiture par la départementale
     const homes = this.city.freeHomes();
-    if (s.waitlist > 0 && homes.length && (this.city.vacantJobs() > 0 || Math.random() < 0.15) && clock.hour > 8 && clock.hour < 19) {
-      const lot = homes[0].id;
+    const arrivals = Math.min(s.waitlist, 1 + Math.floor(homes.length / 2), 4);
+    for (let n = 0; n < arrivals; n++) {
+      const homes = this.city.freeHomes();
+      if (!(s.waitlist > 0 && homes.length && (this.city.vacantJobs() > 0 || Math.random() < 0.35) && clock.hour > 7 && clock.hour < 21)) break;
+      const lot = homes[Math.floor(Math.random() * homes.length)].id;
       const ids = this.city.createFamily(lot, s.time.min, true);
       s.waitlist--;
       const fam = ids.map(id => this.city.citizen(id));
       for (const c of fam) { c.state = 'away'; c.loc = -1; }
-      const b = s.lots[lot].b; b.residents = b.residents.filter(r => !ids.includes(r));
       const car = this.city.addVehicle('car', 'fam' + fam[0].family, -1);
       for (const c of fam) c.car = car.id;
       this.veh.ensureAgent(car);
@@ -200,9 +201,49 @@ export class People {
       if (!ok) this.city.settleFamily(lot, ids);
       else this.city.log(`Une nouvelle famille arrive à Valbourg par la D42…`);
     }
+    this.services(clock);
     // ravitaillement des commerces par un transporteur extérieur
     for (const shop of s.companies.filter(x => x.open && x.type === 'shop')) {
       if ((shop.stock.marchandises || 0) < 5 && !shop.restock && !shop.playerRestock) this.externalDelivery(shop);
+    }
+  }
+  // tournée d'un véhicule : enchaîne les arrêts (parcelles) avec un temps d'arrêt, puis rentre
+  tour(vid, lots, waitMin, home, onDone) {
+    const next = (k) => {
+      if (k >= lots.length) { if (home != null) this.veh.drive(vid, { lot: home }, { onArrive: (a) => { a.v.busy = false; onDone && onDone(); } }); else { onDone && onDone(); } return; }
+      const ok = this.veh.drive(vid, { lot: lots[k] }, { onArrive: (a) => { a.unloading = true; this.sched.after(waitMin, () => { a.unloading = false; next(k + 1); }); } });
+      if (!ok) next(k + 1);
+    };
+    const a = this.veh.agents.get(vid); if (a) a.v.busy = true;
+    next(0);
+  }
+  services(clock) {
+    const s = this.city.s; const h = clock.hour; const th = this.city.companiesOf('townhall')[0]; if (!th) return;
+    const built = s.lots.filter(l => l.b && l.b.state === 'built');
+    // camion-poubelle municipal : tournée du matin
+    let gb = s.vehicles.find(v => v.type === 'garbage');
+    if (!gb) gb = this.city.addVehicle('garbage', th.id, th.lot, 0x2e7d32);
+    if (h >= 6 && h < 7 && !gb.busy && gb.lot === th.lot && gb.lastTour !== clock.day) {
+      gb.lastTour = clock.day;
+      const lots = built.filter(l => l.id !== th.lot).sort(() => Math.random() - 0.5).slice(0, 6).map(l => l.id);
+      this.tour(gb.id, lots, 4, th.lot); th.cash -= 120;
+    }
+    // ligne de bus urbaine dès 30 habitants
+    const pop = this.city.residentsCount();
+    let bus = s.vehicles.find(v => v.type === 'bus');
+    if (!bus && pop >= 30) { bus = this.city.addVehicle('bus', th.id, th.lot, 0x1e6fb8); this.city.log('La mairie inaugure la ligne de bus n°1 de Valbourg.', 'good'); }
+    if (bus && !bus.busy && h >= 6 && h < 22) {
+      const stops = s.companies.filter(c => c.open && ['shop', 'cafe', 'townhall', 'office', 'hq', 'factory', 'garage'].includes(c.type)).map(c => c.lot);
+      if (stops.length >= 2) this.tour(bus.id, stops.slice(0, 8), 2, th.lot);
+    }
+    // livraisons des entreprises par transporteurs extérieurs (camions caisse)
+    if (h > 6 && h < 19) for (const co of s.companies) {
+      if (!co.open || !['office', 'hq', 'factory', 'cafe', 'garage', 'depot'].includes(co.type) || Math.random() > 0.22) continue;
+      let v = s.vehicles.find(x => x.owner === 'ext' && x.type === 'box' && !x.busy);
+      if (!v) { if (s.vehicles.filter(x => x.owner === 'ext' && x.type === 'box').length >= 3 + Math.floor(pop / 25)) break; v = this.city.addVehicle('box', 'ext', -1, 0xf4f4f2); }
+      v.busy = true;
+      const ok = this.veh.drive(v.id, { lot: co.lot }, { onArrive: (a) => { a.unloading = true; this.sched.after(8, () => { a.unloading = false; co.cash -= 150; this.veh.sendAway(v.id, 30, (x) => { x.v.busy = false; }); }); } });
+      if (!ok) v.busy = false;
     }
   }
   externalDelivery(shop) {
@@ -258,10 +299,11 @@ export class People {
       if (show) { const m = this.meshFor(a); m.visible = true; if (c.state !== 'taxi') a.mode = mode === 'work' ? 'work' : 'idle'; a._play = mode; }
       else if (a.mesh) a.mesh.visible = false;
     }
-    for (const a of this.agents.values()) {
-      if (!a.mesh || !a.mesh.visible) continue;
-      const far = Math.hypot(a.x - camPos.x, a.z - camPos.z) > 160;
-      if (far) { a.mesh.visible = false; continue; }
+    // au plus 70 personnages détaillés, les plus proches de la caméra
+    const vis = [];
+    for (const a of this.agents.values()) { if (!a.mesh || !a.mesh.visible) continue; a._d = Math.hypot(a.x - camPos.x, a.z - camPos.z); if (a._d > 160) { a.mesh.visible = false; continue; } vis.push(a); }
+    if (vis.length > 70) { vis.sort((p, q) => p._d - q._d); for (const a of vis.splice(70)) a.mesh.visible = false; }
+    for (const a of vis) {
       a.mesh.position.set(a.x, 0.15, a.z); a.mesh.rotation.y = a.h;
       if (a.mode === 'walk') animateHuman(a.mesh, a.speed * Math.min(3, simDt / Math.max(dt, 1e-4)), dt);
       else if (a._play === 'walk') animateHuman(a.mesh, 1.2, dt);

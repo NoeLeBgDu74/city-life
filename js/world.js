@@ -89,7 +89,7 @@ export class World {
     const fieldCols = [0xb9a24a, 0x7f9a3c, 0x9c7a4a, 0x6f8f3a, 0xc2ac5c];
     const fg = new THREE.Group();
     for (let i = 0; i < 46; i++) {
-      const a = Math.random() * Math.PI * 2, d = 290 + Math.random() * 500;
+      const a = Math.random() * Math.PI * 2, d = 520 + Math.random() * 600;
       const w = 60 + Math.random() * 90, h = 40 + Math.random() * 90;
       const f = new THREE.Mesh(new THREE.PlaneGeometry(w, h), M(fieldCols[i % fieldCols.length], { map: TEX.grass, rep: [8, 8], r: 1 }));
       f.rotation.x = -Math.PI / 2; f.rotation.z = Math.round(Math.random() * 4) * Math.PI / 2 + (Math.random() - 0.5) * 0.2;
@@ -251,7 +251,7 @@ export class World {
     const v = this.views.get(lotId); if (!v) return;
     const b = this.city.s.lots[lotId].b;
     if (b.state === 'site') { const site = this.city.s.sites.find(s => s.id === b.site); if (site) applyProgress(v, site.stage, site.p, t); }
-    else applyProgress(v, 5, 0, t);
+    else { applyProgress(v, 5, 0, t); if (v.userData.far) { v.userData.parts.garden.visible = false; v.userData.parts.finish.visible = false; } }
   }
   rebuildColliders() {
     this.colliders = [];
@@ -394,6 +394,7 @@ export class World {
     const night = 1 - day;
     SHARED.lamp.emissiveIntensity = night > 0.35 ? 2.2 : 0;
     SHARED.winLit.emissiveIntensity = night > 0.3 ? 1.1 * night : 0;
+    for (const c of SHARED.curtains) c.emissiveIntensity = night > 0.3 ? 1.3 * night : 0;
     SHARED.head.emissiveIntensity = night > 0.4 || W.fog > 0.5 ? 2.5 : 0.15;
     SHARED.tail.emissiveIntensity = night > 0.4 ? 1.6 : 0.25;
     this.bloom.strength = 0.18 + night * 0.45;
@@ -419,6 +420,19 @@ export class World {
   }
 
   update(dt, t, clock) {
+    // niveaux de détail : détails des façades masqués au loin
+    this.lodT = (this.lodT || 0) + dt;
+    if (this.lodT > 0.5) {
+      this.lodT = 0; const c = this.camera.position;
+      for (const [lotId, v] of this.views) {
+        const L = this.net.lots[lotId]; const d = Math.hypot(L.cx - c.x, L.cz - c.z);
+        const far = d > 230, vfar = d > 520 && v.userData.H < 20;
+        v.visible = !vfar;
+        const p = v.userData.parts; if (!p) continue;
+        if (far) { p.garden.visible = false; if (this.city.s.lots[lotId].b.state === 'built') p.finish.visible = false; }
+        v.userData.far = far;
+      }
+    }
     // vues des chantiers
     for (const site of this.city.s.sites) {
       if (site.kind === 'building') this.updateView(site.lot, t);

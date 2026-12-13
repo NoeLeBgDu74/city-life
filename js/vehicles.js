@@ -4,8 +4,8 @@ import { makePath, samplePath } from './roads.js';
 import { makeVehicle, setCargo } from './models.js';
 import { LANE, ROAD_HW, clamp } from './config.js';
 
-const VMAX = { car: 13.9, taxi: 13.9, police: 15, van: 12.5, flatbed: 11, mixer: 10, semi: 11, bus: 11.5, excavator: 6 };
-const BIG = new Set(['flatbed', 'mixer', 'semi', 'bus', 'excavator']);
+const VMAX = { box: 11, garbage: 9, car: 13.9, taxi: 13.9, police: 15, van: 12.5, flatbed: 11, mixer: 10, semi: 11, bus: 11.5, excavator: 6 };
+const BIG = new Set(['flatbed', 'mixer', 'semi', 'bus', 'excavator', 'box', 'garbage']);
 
 // ---------- Feux tricolores ----------
 export class TrafficLights {

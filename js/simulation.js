@@ -41,7 +41,7 @@ export function fastForward(city, minutes) {
       const depot = city.company(site.company);
       const nSites = s.sites.filter(x => x.company === site.company).length;
       const workers = depot ? depot.employees.length / Math.max(1, nSites) : 0;
-      site.p = Math.min(1, site.p + workers / prog.work[site.stage]);
+      site.p = Math.min(1, site.p + workers * 3.5 / prog.work[site.stage]);
       if (site.p >= 0.999) { site.excavatorOn = false; site.excavatorComing = null; cons.nextStage(site); }
     }
     // installations de nouvelles familles

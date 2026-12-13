@@ -49,11 +49,24 @@ export class Construction {
       if (site.stage === 0 && !site.excavatorOn) fr = Math.min(fr, 0.15);
       site.blocked = fr <= site.p + 0.001 ? (site.stage === 0 && !site.excavatorOn ? 'Attente de la pelleteuse' : Object.keys(need).some(m => (site.stock[m] || 0) < need[m]) ? 'Attente de matériaux' : '') : '';
       if (working && workers > 0) {
-        site.p = Math.min(fr, site.p + workers * (dtMin / 60) / prog.work[site.stage]);
+        site.p = Math.min(fr, site.p + workers * 3.5 * (dtMin / 60) / prog.work[site.stage]);  // équipes outillées : ×3,5
       }
       if (site.p >= 0.999) this.nextStage(site);
     }
     this.dispatchOrders(clock);
+    // le négoce agrandit sa flotte quand les commandes s'accumulent
+    this.fleetT = (this.fleetT || 0) + dtMin;
+    if (this.fleetT > 60) {
+      this.fleetT = 0; const yard = this.city.companiesOf('yard')[0];
+      if (yard) {
+        const mine = [...this.veh.agents.values()].filter(a => a.v.owner === yard.id);
+        const flat = mine.filter(a => a.v.type === 'flatbed').length, mix = mine.filter(a => a.v.type === 'mixer').length;
+        const waiting = this.orders.filter(o => !o.taken);
+        const wb = waiting.filter(o => o.mat === 'beton').length, wo = waiting.length - wb;
+        if (wo > flat && flat < 14 && yard.cash > 20000) { this.city.addVehicle('flatbed', yard.id, yard.lot, 0x2a5a9a); yard.cash -= 65000; this.city.log(`${yard.name} achète un camion plateau supplémentaire (${flat + 1} camions).`); }
+        if (wb > mix && mix < 6 && yard.cash > 20000) { this.city.addVehicle('mixer', yard.id, yard.lot, 0xe0e3e6); yard.cash -= 90000; this.city.log(`${yard.name} achète une nouvelle toupie béton.`); }
+      }
+    }
   }
   orderFor(site, need, stock, pre = false) {
     for (const m in need) {
@@ -79,7 +92,7 @@ export class Construction {
     if (site.kind === 'road') { c.s.roads[site.edge].stage = Math.min(2, site.stage); c.net.edges[site.edge].stage = Math.min(2, site.stage); c.emit('roadChanged', site.edge); }
     if (site.stage >= prog.stages.length) {
       // départ des ouvriers, fin du chantier
-      for (const cz of c.s.citizens) if (cz.site === site.id) { cz.site = null; cz.nextAct = 0; }
+      for (const cz of c.s.citizens) if (cz.site === site.id) { cz.nextAct = 0; }
       this.orders = this.orders.filter(x => x.site !== site.id);
       c.finishSite(site);
     }

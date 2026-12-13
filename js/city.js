@@ -1,5 +1,5 @@
 // État logique de la ville : parcelles, bâtiments, entreprises, habitants, économie, promoteur, démographie
-import { FIRST_NAMES, LAST_NAMES, pick, rand, randi, N, uid, clamp } from './config.js';
+import { FIRST_NAMES, LAST_NAMES, pick, rand, randi, N, HALF, uid, clamp } from './config.js';
 import { BTYPES } from './models.js';
 
 export const MATERIALS = { beton: 'Béton', briques: 'Briques', bois: 'Bois de charpente', tuiles: 'Tuiles', finitions: 'Finitions', acier: 'Acier', grave: 'Grave', enrobe: 'Enrobé', marchandises: 'Marchandises' };
@@ -13,10 +13,13 @@ export const PROGRAMS = {
   office: { stages: ['Terrassement', 'Fondations', 'Structure', 'Toiture-terrasse', 'Finitions'], work: [10, 16, 56, 14, 30], mats: [{}, { beton: 4 }, { beton: 3, acier: 3 }, { beton: 1 }, { finitions: 3 }] },
   road: { stages: ['Terrassement', 'Couche de grave', 'Enrobé'], work: [6, 6, 6], mats: [{}, { grave: 2 }, { enrobe: 2 }] },
 };
+PROGRAMS.tower = { stages: ['Terrassement profond', 'Fondations spéciales', 'Structure (étages)', 'Couronnement', 'Façade vitrée & finitions'], work: [16, 26, 150, 18, 60], mats: [{}, { beton: 6 }, { beton: 6, acier: 6, briques: 2 }, { acier: 2 }, { finitions: 6 }] };
+PROGRAMS.hq = PROGRAMS.tower;
 PROGRAMS.cafe = PROGRAMS.shop; PROGRAMS.depot = PROGRAMS.shop; PROGRAMS.factory = PROGRAMS.office;
 
 const SHOP_NAMES = ['Le Panier Frais', 'Boulangerie Martin', 'Pharmacie du Centre', 'Tabac-Presse', 'Fleurs & Co', 'Boucherie Roux', 'Librairie des Tilleuls', 'Primeur du Marché', 'Coiffure Élégance', 'Épicerie Fine'];
 const CAFE_NAMES = ['Le Petit Zinc', 'Café de la Place', 'Brasserie du Moulin', 'Le Bistrot', 'Pizzeria Bella'];
+const HQ_NAMES = ['Tour Horizon', 'Tour Valmont', 'Tour Lumière', 'Tour Atlas', 'Tour Émeraude', 'Tour Cristal', 'Tour Boréale', 'Tour Majestic'];
 const OFFICE_NAMES = ['Assurances Lambert', 'Cabinet Moreau', 'Agence Numérique Val', 'Banque Régionale', 'Notaires Associés'];
 
 export function lotIndex(i, j, qx, qz) { return ((j * (N - 1)) + i) * 4 + qz * 2 + qx; }
@@ -61,7 +64,7 @@ export class City {
 
   seedVillage() {
     const s = this.s;
-    const L = (i, j, qx, qz) => lotIndex(i, j, qx, qz);
+    const L = (i, j, qx, qz) => lotIndex(i + HALF - 3, j + HALF - 3, qx, qz);
     const place = (lot, type, extra = {}) => { s.lots[lot].b = { type, state: 'built', seed: randi(1, 1e9), residents: [], built: 0, name: extra.name || '', company: null, ...extra }; return s.lots[lot].b; };
     // logements
     const homes = [L(2, 2, 0, 0), L(2, 2, 1, 0), L(2, 2, 0, 1), L(2, 2, 1, 1), L(3, 2, 0, 0), L(3, 2, 1, 0), L(2, 3, 0, 0)];
@@ -192,6 +195,8 @@ export class City {
       const adults = m.filter(x => x.adult); const tot = adults.reduce((a, x) => a + x.cash, 0);
       for (const a of adults) a.cash = tot / Math.max(1, adults.length);
     }
+    // taxe foncière : chaque bâtiment rapporte à la mairie
+    if (townhall) for (const l of s.lots) if (l.b && l.b.state === 'built') { const t = { house: 25, apartment: 90, tower: 300, hq: 420, office: 160, factory: 160 }[l.b.type] || 60; townhall.cash += t; const owner = l.b.company ? this.company(l.b.company) : dev; if (owner) owner.cash -= t; }
     // frais fixes des entreprises, faillites
     for (const co of s.companies) {
       if (!co.open || co.type === 'developer') continue;
@@ -254,7 +259,8 @@ export class City {
     }
     // attractivité : liste d'attente de nouveaux arrivants
     const vac = this.vacantJobs();
-    s.waitlist = clamp(s.waitlist + (vac > 0 ? 1 : 0) + (Math.random() < 0.3 ? 1 : 0), 0, 12);
+    const pop = this.residentsCount();
+    s.waitlist = clamp(s.waitlist + Math.ceil(vac / 3) + 1 + Math.floor(pop / 40), 0, 60);
   }
   removeCitizen(c) {
     const s = this.s;
@@ -284,30 +290,39 @@ export class City {
     const pop = this.residentsCount();
     // 1) routes : la mairie viabilise de nouvelles rues quand les terrains manquent
     const roadSites = s.sites.filter(x => x.kind === 'road').length;
-    if (free.length < 8 && roadSites < 2 && th && th.cash > 40000) {
+    if (free.length < 10 && roadSites < 3 && th) {
       const e = this.pickRoadExtension();
-      if (e) this.startSite({ kind: 'road', edge: e.id, btype: 'road', budget: Math.round(e.len * 520), payer: th.id });
+      // la mairie paie ; si elle est à court, le promoteur finance la voirie (participation)
+      const payer = th.cash > 40000 ? th : dev;
+      if (e && payer && payer.cash > 40000) { this.startSite({ kind: 'road', edge: e.id, btype: 'road', budget: Math.round(e.len * 520), payer: payer.id }); if (payer === dev) this.log(`${dev.name} finance la nouvelle voirie (participation aux équipements publics).`); }
     }
-    if (active >= capacity || !free.length || !dev) return;
-    // 2) logement
-    const housingFree = this.freeHomes().reduce((a, l) => a + BTYPES[l.b.type].cap - l.b.residents.length, 0);
-    const pending = s.sites.filter(x => x.btype === 'house' || x.btype === 'apartment').reduce((a, x) => a + BTYPES[x.btype].cap, 0);
-    const demand = s.waitlist * 2.5 + this.vacantJobs();
-    const shops = s.lots.filter(l => l.b && ['shop', 'cafe'].includes(l.b.type) && l.b.state !== 'abandoned').length + s.sites.filter(x => ['shop', 'cafe'].includes(x.btype)).length;
-    const offices = s.lots.filter(l => l.b && ['office', 'factory'].includes(l.b.type)).length + s.sites.filter(x => ['office', 'factory'].includes(x.btype)).length;
-    const lot = this.bestLot(free);
-    if (depots.length < 1 + Math.floor(pop / 35) && !s.sites.some(x => x.btype === 'depot') && dev.cash > 300000) {
-      this.startSite({ kind: 'building', lot: lot.id, btype: 'depot', budget: 400000, payer: dev.id, name: pick(['Constructions Leroy', 'BTP Mercier', 'Maçonnerie Girard', 'Bâti-Val']) });
-      return;
-    }
-    if (demand + 3 > housingFree + pending && dev.cash > 150000) {
-      const type = pop > 45 && Math.random() < 0.5 ? 'apartment' : 'house';
-      this.startSite({ kind: 'building', lot: lot.id, btype: type, budget: BTYPES[type].cost, payer: dev.id });
-    } else if (pop / Math.max(1, shops) > 18 && dev.cash > 200000) {
-      const type = Math.random() < 0.6 ? 'shop' : 'cafe';
-      this.startSite({ kind: 'building', lot: lot.id, btype: type, budget: BTYPES[type].cost, payer: dev.id, name: type === 'shop' ? pick(SHOP_NAMES.filter(n => !s.companies.some(c => c.name === n))) || 'Commerce' : pick(CAFE_NAMES.filter(n => !s.companies.some(c => c.name === n))) || 'Café' });
-    } else if (pop > 30 && offices < Math.floor(pop / 30) && dev.cash > 600000) {
-      this.startSite({ kind: 'building', lot: lot.id, btype: Math.random() < 0.6 ? 'office' : 'factory', budget: 900000, payer: dev.id, name: pick(OFFICE_NAMES) });
+    // 2) promoteur : plusieurs projets par décision tant que les équipes le permettent
+    let launched = 0;
+    while (s.sites.length < capacity && dev && launched < 3) {
+      const free = this.freeLots().filter(l => !s.sites.some(st => st.lot === l.id));
+      if (!free.length) break;
+      const housingFree = this.freeHomes().reduce((a, l) => a + BTYPES[l.b.type].cap - l.b.residents.length, 0);
+      const pending = s.sites.filter(x => BTYPES[x.btype]?.cap).reduce((a, x) => a + BTYPES[x.btype].cap, 0);
+      const demand = s.waitlist * 2.5 + this.vacantJobs();
+      const unemployed = s.citizens.filter(c => c.adult && !c.retired && !c.job).length;
+      const pendingJobs = s.sites.filter(x => BTYPES[x.btype]?.jobs).reduce((a, x) => a + BTYPES[x.btype].jobs, 0);
+      const shops = s.lots.filter(l => l.b && ['shop', 'cafe'].includes(l.b.type) && l.b.state !== 'abandoned').length + s.sites.filter(x => ['shop', 'cafe'].includes(x.btype)).length;
+      const lot = this.bestLot(free);
+      if (depots.length < 1 + Math.floor(pop / 70) && !s.sites.some(x => x.btype === 'depot') && dev.cash > 300000) {
+        this.startSite({ kind: 'building', lot: lot.id, btype: 'depot', budget: 400000, payer: dev.id, name: pick(['Constructions Leroy', 'BTP Mercier', 'Maçonnerie Girard', 'Bâti-Val', 'Gros Œuvre Bernard', 'Bâtisseurs du Val']) });
+      } else if (pop / Math.max(1, shops) > 16 && dev.cash > 200000) {
+        const type = Math.random() < 0.6 ? 'shop' : 'cafe';
+        this.startSite({ kind: 'building', lot: lot.id, btype: type, budget: BTYPES[type].cost, payer: dev.id, name: type === 'shop' ? pick(SHOP_NAMES.filter(n => !s.companies.some(c => c.name === n))) || 'Commerce' : pick(CAFE_NAMES.filter(n => !s.companies.some(c => c.name === n))) || 'Café' });
+      } else if (demand + 4 > housingFree + pending && dev.cash > 150000) {
+        const r = Math.random();
+        const type = pop < 35 ? (r < 0.25 ? 'apartment' : 'house') : pop < 110 ? (r < 0.65 ? 'apartment' : 'house') : (r < 0.45 ? 'tower' : r < 0.9 ? 'apartment' : 'house');
+        if (BTYPES[type].cost > dev.cash) break;
+        this.startSite({ kind: 'building', lot: lot.id, btype: type, budget: BTYPES[type].cost, payer: dev.id, name: type === 'tower' ? pick(HQ_NAMES) : '' });
+      } else if (pop > 25 && s.waitlist + unemployed + 4 > this.vacantJobs() + pendingJobs && dev.cash > 600000) {
+        const type = pop > 100 && Math.random() < 0.45 ? 'hq' : Math.random() < 0.6 ? 'office' : 'factory';
+        this.startSite({ kind: 'building', lot: lot.id, btype: type, budget: BTYPES[type].cost, payer: dev.id, name: type === 'hq' ? pick(HQ_NAMES) : pick(OFFICE_NAMES) });
+      } else break;
+      launched++;
     }
   }
   bestLot(free) {
@@ -359,19 +374,20 @@ export class City {
     }
     const b = s.lots[site.lot].b; b.state = 'built'; b.built = s.time.min; b.site = null;
     const label = BTYPES[site.btype].label;
-    if (['shop', 'cafe', 'office', 'factory', 'depot'].includes(site.btype)) {
+    if (['shop', 'cafe', 'office', 'factory', 'depot', 'hq'].includes(site.btype)) {
       const jobs = BTYPES[site.btype].jobs; const name = site.name || label;
       const c = { id: uid(), type: site.btype, name, lot: site.lot, cash: 30000 + (site.btype === 'office' ? 60000 : 0), jobs, wage: randi(105, 150), employees: [], stock: site.btype === 'shop' ? { marchandises: 8 } : {}, open: true, debtDays: 0, revenue: 0, founded: s.time.min, vehicles: [] };
       s.companies.push(c); b.company = c.id; b.name = name;
       if (site.btype === 'depot') { this.addVehicle('excavator', c.id, site.lot, 0xf5c518); this.addVehicle('van', c.id, site.lot, 0xffffff); c.jobs = 7; }
       this.log(`Ouverture de « ${name} » : ${jobs} emplois créés.`, 'good');
-    } else this.log(`${label} terminé(e) ${this.net.edges[this.net.lots[site.lot].edge].name}. Logements disponibles : ${BTYPES[site.btype].cap}.`, 'good');
+      const dv = this.company(site.payer); if (dv && dv.type === 'developer') dv.cash += Math.round(site.budget * 1.2);
+    } else { const dv = this.company(site.payer); if (dv) dv.cash += Math.round(site.budget * 1.25); this.log(`${label} terminé(e) ${this.net.edges[this.net.lots[site.lot].edge].name}. Logements disponibles : ${BTYPES[site.btype].cap}.`, 'good'); }
     this.emit('buildingChanged', site.lot);
   }
 
   // arrivée d'une nouvelle famille (appelée quand la voiture de déménagement arrive)
   settleFamily(lotId, ids) {
     const b = this.s.lots[lotId].b;
-    for (const id of ids) { const c = this.citizen(id); if (c) { c.home = lotId; c.loc = lotId; c.state = 'home'; b.residents.push(id); } }
+    for (const id of ids) { const c = this.citizen(id); if (c) { c.home = lotId; c.loc = lotId; c.state = 'home'; if (!b.residents.includes(id)) b.residents.push(id); } }
   }
 }

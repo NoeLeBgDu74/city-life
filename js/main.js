@@ -135,9 +135,11 @@ class Game {
     // caméra spectateur
     if (this.spectate) {
       const p = this.spectatePos(); this.specYaw += dt * 0.12;
-      const d = this.spectate.site ? 42 : 14, cam = this.world.camera;
-      const want = new THREE.Vector3(p.x + Math.sin(this.specYaw) * d, (p.y || 1.5) + d * 0.55, p.z + Math.cos(this.specYaw) * d);
-      cam.position.lerp(want, Math.min(1, dt * 3)); cam.lookAt(p.x, (p.y || 1.5), p.z);
+      const site = this.spectate.site && this.city.s.sites.find(x => x.id === this.spectate.site);
+      const vh = site && site.kind === 'building' ? (this.world.views.get(site.lot)?.userData.H || 10) : 6;
+      const d = this.spectate.site ? 45 + vh * 0.8 : 14, cam = this.world.camera;
+      const want = new THREE.Vector3(p.x + Math.sin(this.specYaw) * d, (p.y || 1.5) + (this.spectate.site ? vh * 0.6 + d * 0.6 : d * 0.55), p.z + Math.cos(this.specYaw) * d);
+      cam.position.lerp(want, Math.min(1, dt * 3)); cam.lookAt(p.x, (p.y || 1.5) + (this.spectate.site ? vh * 0.35 : 0), p.z);
       if ((this.specLabT = (this.specLabT || 0) + dt) > 0.5) { this.specLabT = 0; this.updateSpecLabel(); }
     }
     const focus = this.spectate ? new THREE.Vector3(this.spectatePos().x, 0, this.spectatePos().z) : this.player.interior ? new THREE.Vector3(4000, 0, 4000) : this.player.pos.clone();

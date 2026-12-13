@@ -1,5 +1,5 @@
 // Réseau routier : graphe de carrefours, parcelles, itinéraires (voies et trottoirs)
-import { BLOCK, N, nodeX, nodeZ, ROAD_HW, SIDEWALK, LOT, LANE, INSET, STREET_NAMES } from './config.js';
+import { BLOCK, N, HALF, nodeX, nodeZ, ROAD_HW, SIDEWALK, LOT, LANE, INSET, STREET_NAMES } from './config.js';
 
 export class RoadNetwork {
   constructor() {
@@ -148,16 +148,15 @@ export function createLayout() {
   for (let j = 0; j < N; j++) for (let i = 0; i < N - 1; i++) net.addEdge(id(i, j), id(i + 1, j)).name = STREET_NAMES[j % STREET_NAMES.length];
   for (let i = 0; i < N; i++) for (let j = 0; j < N - 1; j++) net.addEdge(id(i, j), id(i, j + 1)).name = STREET_NAMES[(7 + i) % STREET_NAMES.length];
   // route départementale vers l'extérieur (sud)
-  const ext = net.addNode(nodeX(3), nodeZ(N - 1) + 260, true);
-  const eExt = net.addEdge(id(3, N - 1), ext, 3); eExt.name = 'route départementale D42';
+  const ext = net.addNode(nodeX(HALF), nodeZ(N - 1) + 260, true);
+  const eExt = net.addEdge(id(HALF, N - 1), ext, 3); eExt.name = 'route départementale D42';
   // noyau du village : carrefours i,j ∈ [2..4] + liaison vers la départementale
   for (const e of net.edges) {
     const A = net.nodes[e.a], B = net.nodes[e.b];
     const inCore = (n) => !n.ext && Math.abs(n.x) <= BLOCK && Math.abs(n.z) <= BLOCK;
     if (inCore(A) && inCore(B)) e.stage = 3;
   }
-  net.edgeBetween(id(3, 4), id(3, 5)).stage = 3;
-  net.edgeBetween(id(3, 5), id(3, 6)).stage = 3;
+  for (let j = HALF + 1; j < N - 1; j++) net.edgeBetween(id(HALF, j), id(HALF, j + 1)).stage = 3;
   net.extNode = ext;
   net.extEdge = eExt.id;
 

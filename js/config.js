@@ -1,7 +1,7 @@
 // Constantes globales du monde CITY LIFE
 export const BLOCK = 64;          // distance entre deux carrefours (m)
-export const N = 7;               // grille de N x N carrefours
-export const HALF = 3;            // décalage pour centrer la ville
+export const N = 13;              // grille de N x N carrefours (ville jusqu'à 12x12 îlots)
+export const HALF = 6;            // décalage pour centrer la ville
 export const ROAD_HW = 6;         // demi-largeur de chaussée
 export const SIDEWALK = 3;        // largeur de trottoir
 export const LANE = 2.1;          // décalage d'une voie depuis l'axe
