@@ -89,7 +89,7 @@ export class City {
     this.dailyJobMarket(true);
     // véhicules d'entreprise
     const depot = this.companiesOf('depot')[0], yard = this.companiesOf('yard')[0], garage = this.companiesOf('garage')[0];
-    this.addVehicle('excavator', depot.id, depot.lot, 0xf5c518);
+    for (let k = 0; k < 3; k++) this.addVehicle('excavator', depot.id, depot.lot, 0xf5c518);
     this.addVehicle('van', depot.id, depot.lot, 0xf2f2f2);
     this.addVehicle('mixer', yard.id, yard.lot, 0xe0e3e6);
     for (let k = 0; k < 4; k++) this.addVehicle('flatbed', yard.id, yard.lot, 0x2a5a9a);

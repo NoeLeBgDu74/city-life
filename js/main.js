@@ -105,6 +105,9 @@ class Game {
 
   loop(now) {
     requestAnimationFrame(this.loop);
+    try { this.frame(now); } catch (e) { if (!this._errT || now - this._errT > 5000) { this._errT = now; console.error('CITY LIFE frame error', e); } }
+  }
+  frame(now) {
     const dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
     const st = this.city.s;
     const running = !this.paused && !this.menuPaused;

@@ -126,14 +126,15 @@ export function samplePath(path, d, out) {
   if (d <= 0) { out.x = pts[0].x; out.z = pts[0].z; out.i = 0; }
   else if (d >= path.len) { const p = pts[pts.length - 1]; out.x = p.x; out.z = p.z; out.i = pts.length - 2; }
   else {
-    let lo = out.i || 0; if (cum[lo] > d) lo = 0;
+    let lo = out.i || 0; if (!(lo < pts.length - 1) || cum[lo] > d) lo = 0;
     while (lo < pts.length - 2 && cum[lo + 1] < d) lo++;
     const t = (d - cum[lo]) / Math.max(1e-6, cum[lo + 1] - cum[lo]);
     out.x = pts[lo].x + (pts[lo + 1].x - pts[lo].x) * t;
     out.z = pts[lo].z + (pts[lo + 1].z - pts[lo].z) * t;
     out.i = lo;
   }
-  const i = Math.min(out.i, pts.length - 2);
+  const i = Math.max(0, Math.min(out.i, pts.length - 2));
+  if (pts.length < 2) { out.h = 0; return out; }
   out.h = Math.atan2(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
   return out;
 }
